@@ -1,6 +1,6 @@
 module github.com/angelique/valerion-backend
 
-go 1.21
+go 1.25
 
 require (
 	firebase.google.com/go/v4 v4.14.1
