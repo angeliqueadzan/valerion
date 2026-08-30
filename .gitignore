@@ -19,6 +19,9 @@ backend/*.exe
 AGENTS.md
 CLAUDE.md
 
+# Firebase credentials (sensitive)
+backend/firebase-service-account.json
+
 # Prompt & report folders — excluded intentionally
 prompts/
 reports-history/
