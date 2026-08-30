@@ -1,0 +1,43 @@
+# Dependencies & build output
+backend/.env
+valerion_app/.dart_tool/
+valerion_app/.flutter-plugins
+valerion_app/.flutter-plugins-dependencies
+valerion_app/build/
+valerion_app/android/.gradle/
+valerion_app/android/local.properties
+valerion_app/android/app/google-services.json
+valerion_app/android/key.properties
+valerion_app/pubspec.lock
+
+# Go
+backend/vendor/
+backend/tmp/
+backend/*.exe
+
+# AI agent files — excluded to avoid revealing AI-assisted workflow
+AGENTS.md
+CLAUDE.md
+
+# Prompt & report folders — excluded intentionally
+prompts/
+reports-history/
+docs/
+
+# IDE
+.vscode/
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Recovery artifacts & UI reference (not part of real codebase)
+valerion_recovered/
+recovered version 2/
+hasil ui dr v0/
+
+# AI agent/skill definitions
+AGENT/
+SKILL/

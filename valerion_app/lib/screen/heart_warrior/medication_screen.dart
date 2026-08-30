@@ -1,0 +1,161 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../config/theme.dart';
+import '../../model/medication.dart';
+import '../../provider/medication_provider.dart';
+
+/// Heart Warrior medication view. The HW can ONLY confirm doses — there is no
+/// add/edit UI here; all schedules are created by the Guardian
+/// (AGENTS.md <medalert>). Zero AI in this module.
+class MedicationScreen extends StatefulWidget {
+  const MedicationScreen({super.key});
+
+  @override
+  State<MedicationScreen> createState() => _MedicationScreenState();
+}
+
+class _MedicationScreenState extends State<MedicationScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => context.read<MedicationProvider>().fetchSchedules(),
+    );
+  }
+
+  Future<void> _confirmDose(MedicationSchedule s) async {
+    final provider = context.read<MedicationProvider>();
+    final record = await provider.recordAdherence(s.id);
+    if (!mounted || record == null) return;
+
+    if (record.status == 'late') {
+      final instr = await provider.adherenceInstruction(s.id);
+      if (!mounted) return;
+      final action = instr['action'] as String? ?? '';
+      final message = instr['message'] as String? ?? '';
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Text(action == 'skip' ? 'Lewati Dosis Ini' : 'Minum Sekarang',
+              style: const TextStyle(fontWeight: FontWeight.bold)),
+          content: Text(message, style: const TextStyle(fontSize: 16)),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('MENGERTI'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tercatat: tepat waktu.'),
+          backgroundColor: ValerionTheme.sageGreen,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<MedicationProvider>();
+
+    return Scaffold(
+      backgroundColor: ValerionTheme.softWhite,
+      appBar: AppBar(title: const Text('Obat Saya')),
+      body: RefreshIndicator(
+        onRefresh: provider.fetchSchedules,
+        child: Builder(
+          builder: (_) {
+            if (provider.loading && provider.schedules.isEmpty) {
+              return const Center(child: CircularProgressIndicator(color: ValerionTheme.deepTeal));
+            }
+            if (provider.error != null && provider.schedules.isEmpty) {
+              return ListView(
+                children: [
+                  const SizedBox(height: 120),
+                  Center(child: Text(provider.error!, style: const TextStyle(color: ValerionTheme.coralRed, fontSize: 16))),
+                ],
+              );
+            }
+            if (provider.schedules.isEmpty) {
+              return ListView(
+                children: const [
+                  SizedBox(height: 120),
+                  Center(
+                    child: Text('Belum ada jadwal obat.\nGuardian Anda yang menambahkannya.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 16, color: ValerionTheme.mutedText)),
+                  ),
+                ],
+              );
+            }
+            return ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: provider.schedules.length,
+              itemBuilder: (_, i) => _MedCard(
+                schedule: provider.schedules[i],
+                onConfirm: () => _confirmDose(provider.schedules[i]),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _MedCard extends StatelessWidget {
+  final MedicationSchedule schedule;
+  final VoidCallback onConfirm;
+  const _MedCard({required this.schedule, required this.onConfirm});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: ValerionTheme.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: ValerionTheme.neumorphicShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(schedule.medicationName,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+          const SizedBox(height: 4),
+          Text('${schedule.dose} • ${schedule.mealTimingLabel}',
+              style: const TextStyle(fontSize: 16, color: ValerionTheme.mutedText)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: schedule.times
+                .map((t) => Chip(
+                      label: Text(t, style: const TextStyle(fontSize: 15)),
+                      backgroundColor: ValerionTheme.deepTeal.withOpacity(0.1),
+                    ))
+                .toList(),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: onConfirm,
+              icon: const Icon(Icons.check),
+              label: const Text('SUDAH DIMINUM', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: ValerionTheme.sageGreen,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

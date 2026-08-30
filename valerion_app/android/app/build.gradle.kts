@@ -1,0 +1,66 @@
+plugins {
+    id("com.android.application")
+    id("kotlin-android")
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin
+    // plugins.
+    id("dev.flutter.flutter-gradle-plugin")
+    // Firebase (FCM). Requires android/app/google-services.json at build time.
+    id("com.google.gms.google-services")
+}
+
+android {
+    namespace = "id.valerion.app"
+    compileSdk = 34
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = JavaVersion.VERSION_17.toString()
+    }
+
+    defaultConfig {
+        applicationId = "id.valerion.app"
+        // Android API 26+ only (AGENTS.md <architecture>).
+        minSdk = 26
+        targetSdk = 34
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+        multiDexEnabled = true
+    }
+
+    buildTypes {
+        release {
+            // `flutter run --release` works out of the box with the debug key.
+            // Replace with a real signing config before publishing.
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
+    }
+}
+
+flutter {
+    source = "../.."
+}
+
+dependencies {
+    implementation("org.jetbrains.kotlin:kotlin-stdlib")
+
+    // Firebase Cloud Messaging (BoM keeps the individual artifacts aligned).
+    implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
+    implementation("com.google.firebase:firebase-messaging")
+    implementation("com.google.firebase:firebase-analytics")
+
+    // FusedLocationProviderClient used directly by FallGuardService.kt for
+    // background GPS polling.
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // NotificationCompat / ContextCompat used by FallGuardService.kt.
+    implementation("androidx.core:core-ktx:1.13.1")
+
+    implementation("androidx.multidex:multidex:2.0.1")
+}

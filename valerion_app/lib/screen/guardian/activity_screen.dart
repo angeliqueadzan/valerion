@@ -1,0 +1,198 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../config/theme.dart';
+import '../../model/guardian_activity.dart';
+import '../../service/api_service.dart';
+
+/// Guardian's full historical activity log for the linked HW — the archive
+/// view, as opposed to the Beranda tab's today-only snapshot.
+class ActivityScreen extends StatefulWidget {
+  const ActivityScreen({super.key});
+
+  @override
+  State<ActivityScreen> createState() => _ActivityScreenState();
+}
+
+class _ActivityScreenState extends State<ActivityScreen> {
+  final _api = ApiService();
+  String _period = 'today';
+  bool _loading = true;
+  String? _error;
+  List<ActivityItem> _items = [];
+
+  static const _periods = [
+    {'value': 'today', 'label': 'Hari Ini'},
+    {'value': 'week', 'label': 'Minggu Ini'},
+    {'value': 'month', 'label': 'Bulan Ini'},
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final resp = await _api.get('/guardian/activity-log?period=$_period');
+      final list = resp['data'] as List? ?? [];
+      if (!mounted) return;
+      setState(() {
+        _items = list.map((e) => ActivityItem.fromJson(e as Map<String, dynamic>)).toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Gagal memuat aktivitas.';
+        _loading = false;
+      });
+    }
+  }
+
+  IconData _iconFor(ActivityItem item) {
+    switch (item.type) {
+      case 'sos':
+        return Icons.warning;
+      case 'fall_detected':
+        return Icons.airline_seat_flat;
+      case 'yellow_alert':
+        return Icons.warning_amber_rounded;
+      case 'missed_dose':
+        return Icons.medication_outlined;
+      case 'medication':
+        return Icons.medication;
+      default:
+        return Icons.circle;
+    }
+  }
+
+  Color _colorFor(ActivityItem item) {
+    if (item.isDanger) return ValerionTheme.coralRed;
+    if (item.isWarning) return ValerionTheme.warningYellow;
+    return ValerionTheme.sageGreen;
+  }
+
+  String _formatTimestamp(DateTime ts) {
+    final now = DateTime.now();
+    final isToday = ts.year == now.year && ts.month == now.month && ts.day == now.day;
+    if (isToday) return DateFormat('HH:mm').format(ts);
+    return DateFormat('d MMM, HH:mm', 'id_ID').format(ts);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+          color: ValerionTheme.deepTeal,
+          child: const Row(
+            children: [
+              Icon(Icons.timeline, color: Colors.white, size: 28),
+              SizedBox(width: 12),
+              Text('Aktivitas', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: _periods.map((p) {
+              final isSelected = _period == p['value'];
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: GestureDetector(
+                  onTap: () {
+                    if (_period == p['value']) return;
+                    setState(() => _period = p['value']!);
+                    _load();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: isSelected ? ValerionTheme.deepTeal : ValerionTheme.white,
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: isSelected ? null : ValerionTheme.neumorphicShadow,
+                    ),
+                    child: Text(
+                      p['label']!,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: isSelected ? Colors.white : ValerionTheme.darkText,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: ValerionTheme.deepTeal))
+              : _error != null
+                  ? Center(child: Text(_error!, style: const TextStyle(color: ValerionTheme.coralRed, fontSize: 16)))
+                  : _items.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'Tidak ada aktivitas pada periode ini',
+                            style: TextStyle(fontSize: 16, color: ValerionTheme.mutedText),
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                          itemCount: _items.length,
+                          itemBuilder: (context, i) {
+                            final item = _items[i];
+                            final color = _colorFor(item);
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: ValerionTheme.white,
+                                borderRadius: BorderRadius.circular(16),
+                                boxShadow: ValerionTheme.neumorphicShadow,
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    width: 48, height: 48,
+                                    decoration: BoxDecoration(color: color.withOpacity(0.15), shape: BoxShape.circle),
+                                    child: Icon(_iconFor(item), color: color, size: 24),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(item.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+                                            ),
+                                            Text(_formatTimestamp(item.timestamp), style: const TextStyle(fontSize: 13, color: ValerionTheme.mutedText)),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(item.detail, style: const TextStyle(fontSize: 14, color: ValerionTheme.mutedText)),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+        ),
+      ],
+    );
+  }
+}

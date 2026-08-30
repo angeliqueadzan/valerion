@@ -1,0 +1,162 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"firebase.google.com/go/v4/auth"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/angelique/valerion-backend/internal/model"
+)
+
+// Claims is the payload of the backend-issued session JWT.
+type Claims struct {
+	UserID string `json:"user_id"`
+	Role   string `json:"role"`
+	jwt.RegisteredClaims
+}
+
+type AuthService struct {
+	pool         *pgxpool.Pool
+	firebaseAuth *auth.Client // nil in dev mode
+	jwtSecret    []byte
+	jwtExpiry    time.Duration
+}
+
+func NewAuthService(pool *pgxpool.Pool, firebaseAuth *auth.Client, jwtSecret string, jwtExpiryHours int) *AuthService {
+	return &AuthService{
+		pool:         pool,
+		firebaseAuth: firebaseAuth,
+		jwtSecret:    []byte(jwtSecret),
+		jwtExpiry:    time.Duration(jwtExpiryHours) * time.Hour,
+	}
+}
+
+// RegisterOrLogin verifies the caller's Firebase identity, upserts the users
+// row keyed by phone number, and returns a backend session JWT.
+//
+// FLAG FOR OWNER (v1 audit 9.1): when the Firebase Admin SDK is not configured
+// the client-supplied phone_number / firebase_uid are trusted without
+// verification. This is the documented dev-mode behaviour of the lost file;
+// changing it to fail closed is a separate policy decision.
+func (s *AuthService) RegisterOrLogin(ctx context.Context, req *model.RegisterOrLoginRequest) (*model.AuthResponse, error) {
+	phone := req.PhoneNumber
+	firebaseUID := req.FirebaseUID
+
+	if s.firebaseAuth != nil {
+		if req.FirebaseIDToken == "" {
+			return nil, errors.New("firebase_id_token is required")
+		}
+		tok, err := s.firebaseAuth.VerifyIDToken(ctx, req.FirebaseIDToken)
+		if err != nil {
+			return nil, fmt.Errorf("verify firebase id token: %w", err)
+		}
+		firebaseUID = tok.UID
+		if p, ok := tok.Claims["phone_number"].(string); ok && p != "" {
+			phone = p
+		}
+	}
+
+	if phone == "" {
+		return nil, errors.New("phone number could not be determined")
+	}
+
+	var u model.User
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO users (phone_number, firebase_uid)
+		VALUES ($1, $2)
+		ON CONFLICT (phone_number)
+		DO UPDATE SET firebase_uid = COALESCE(EXCLUDED.firebase_uid, users.firebase_uid)
+		RETURNING id, phone_number, COALESCE(firebase_uid, ''), COALESCE(role, ''), COALESCE(fcm_token, ''), created_at`,
+		phone, nullIfEmpty(firebaseUID),
+	).Scan(&u.ID, &u.PhoneNumber, &u.FirebaseUID, &u.Role, &u.FCMToken, &u.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("upsert user: %w", err)
+	}
+
+	token, err := s.issueToken(&u)
+	if err != nil {
+		return nil, err
+	}
+	return &model.AuthResponse{Token: token, User: u}, nil
+}
+
+// SelectRole sets the account role and re-issues the session JWT so the new
+// role is reflected in the token claims the middleware reads.
+func (s *AuthService) SelectRole(ctx context.Context, userID, role string) (*model.AuthResponse, error) {
+	var u model.User
+	err := s.pool.QueryRow(ctx, `
+		UPDATE users SET role = $1 WHERE id = $2
+		RETURNING id, phone_number, COALESCE(firebase_uid, ''), COALESCE(role, ''), COALESCE(fcm_token, ''), created_at`,
+		role, userID,
+	).Scan(&u.ID, &u.PhoneNumber, &u.FirebaseUID, &u.Role, &u.FCMToken, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("user not found")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update role: %w", err)
+	}
+
+	token, err := s.issueToken(&u)
+	if err != nil {
+		return nil, err
+	}
+	return &model.AuthResponse{Token: token, User: u}, nil
+}
+
+func (s *AuthService) GetByID(ctx context.Context, userID string) (*model.User, error) {
+	var u model.User
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, phone_number, COALESCE(firebase_uid, ''), COALESCE(role, ''), COALESCE(fcm_token, ''), created_at
+		FROM users WHERE id = $1`, userID,
+	).Scan(&u.ID, &u.PhoneNumber, &u.FirebaseUID, &u.Role, &u.FCMToken, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("user not found")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get user: %w", err)
+	}
+	return &u, nil
+}
+
+func (s *AuthService) issueToken(u *model.User) (string, error) {
+	now := time.Now()
+	claims := &Claims{
+		UserID: u.ID,
+		Role:   u.Role,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   u.ID,
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(s.jwtExpiry)),
+		},
+	}
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.jwtSecret)
+	if err != nil {
+		return "", fmt.Errorf("sign jwt: %w", err)
+	}
+	return signed, nil
+}
+
+// ParseToken validates a session JWT and returns its claims. Used by the auth
+// middleware.
+func (s *AuthService) ParseToken(tokenStr string) (*Claims, error) {
+	claims := &Claims{}
+	_, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+		}
+		return s.jwtSecret, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if claims.UserID == "" {
+		return nil, errors.New("token missing user_id")
+	}
+	return claims, nil
+}

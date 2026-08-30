@@ -1,0 +1,47 @@
+name: valerion_app
+description: "Valerion - fall detection and emergency response companion app."
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.6
+
+  # Networking / state
+  http: ^1.2.0
+  provider: ^6.1.2
+  shared_preferences: ^2.2.3
+  intl: ^0.19.0
+
+  # Firebase
+  firebase_core: ^2.31.0
+  firebase_auth: ^4.19.5
+  firebase_messaging: ^14.9.4
+
+  # Background / foreground service
+  flutter_foreground_task: ^6.5.0
+
+  # Location & maps
+  geolocator: ^11.0.0
+  google_maps_flutter: ^2.6.1
+
+  # Permissions & sensors
+  permission_handler: ^11.3.1
+  speech_to_text: ^6.6.2
+  battery_plus: ^6.0.1
+  connectivity_plus: ^6.0.3
+  sensors_plus: ^5.0.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
