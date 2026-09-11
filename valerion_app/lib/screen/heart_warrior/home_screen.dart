@@ -7,6 +7,7 @@ import '../../provider/auth_provider.dart';
 import '../../provider/emergency_provider.dart';
 import '../../provider/fall_guard_provider.dart';
 import '../../provider/silent_mode_provider.dart';
+import '../../widget/neumorphic_widgets.dart';
 import 'medication_screen.dart';
 import 'voice_button.dart';
 
@@ -26,19 +27,48 @@ class HeartWarriorHomeScreen extends StatefulWidget {
 
 class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
   bool _sendingSos = false;
+  bool _fallSosSent = false;
+
+  // Captured in initState so dispose() can detach the callback without touching
+  // context. The provider lives at the app root and outlives this screen.
+  late final FallGuardProvider _fallGuard;
 
   @override
   void initState() {
     super.initState();
+    _fallGuard = context.read<FallGuardProvider>();
+    _fallGuard.onCountdownExpired = _handleFallExpiry;
+
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final emergency = context.read<EmergencyProvider>();
       await emergency.startBatteryMonitoring();
 
       final token = context.read<AuthProvider>().token ?? '';
       if (token.isNotEmpty) {
-        await context.read<FallGuardProvider>().start(authToken: token);
+        await _fallGuard.start(authToken: token);
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _fallGuard.onCountdownExpired = null;
+    super.dispose();
+  }
+
+  /// The FallGuard countdown reached 0 unacknowledged, or the HW tapped
+  /// "KIRIM SOS SEKARANG". Dispatch the Red Alert SOS exactly once, then reset
+  /// the FallGuard state machine. CLAUDE.md <fallguard>: "After countdown: send
+  /// Red Alert FCM to Guardian + write to fall_events."
+  Future<void> _handleFallExpiry() async {
+    if (_fallSosSent) return;
+    _fallSosSent = true;
+    try {
+      await _sendSos(source: 'fall_detected');
+      if (mounted) _fallGuard.acknowledgeSosSent();
+    } finally {
+      _fallSosSent = false;
+    }
   }
 
   Future<({double lat, double lng, double? acc})> _currentPosition() async {
@@ -48,7 +78,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
         await Geolocator.requestPermission();
       }
       final p = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+        desiredAccuracy: LocationAccuracy.high,
       );
       return (lat: p.latitude, lng: p.longitude, acc: p.accuracy);
     } catch (_) {
@@ -56,7 +86,8 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
     }
   }
 
-  Future<void> _sendSos({String source = 'sos_manual', String? subtitle}) async {
+  Future<void> _sendSos(
+      {String source = 'sos_manual', String? subtitle}) async {
     if (_sendingSos) return;
     setState(() => _sendingSos = true);
     final pos = await _currentPosition();
@@ -96,7 +127,8 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => ValeVoiceButton(
-        onTriggerSOS: ({String? subtitle}) => _sendSos(source: 'sos_auto_voice', subtitle: subtitle),
+        onTriggerSOS: ({String? subtitle}) =>
+            _sendSos(source: 'sos_auto_voice', subtitle: subtitle),
       ),
     );
   }
@@ -111,10 +143,9 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
       return _FallCountdownOverlay(
         countdown: fall.countdown,
         onCancel: () => context.read<FallGuardProvider>().cancelCountdown(),
-        onSendNow: () async {
-          context.read<FallGuardProvider>().acknowledgeSosSent();
-          await _sendSos(source: 'fall_detected');
-        },
+        // Same path as an unacknowledged countdown expiry; _handleFallExpiry's
+        // guard + the provider's _sosDispatched flag prevent a double send.
+        onSendNow: _handleFallExpiry,
       );
     }
 
@@ -125,8 +156,11 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
         actions: [
           IconButton(
             iconSize: 28,
-            tooltip: silent.isSilentMode ? 'Mode Senyap aktif' : 'Mode Senyap nonaktif',
-            icon: Icon(silent.isSilentMode ? Icons.volume_off : Icons.volume_up),
+            tooltip: silent.isSilentMode
+                ? 'Mode Senyap aktif'
+                : 'Mode Senyap nonaktif',
+            icon:
+                Icon(silent.isSilentMode ? Icons.volume_off : Icons.volume_up),
             onPressed: () => context.read<SilentModeProvider>().toggle(),
           ),
         ],
@@ -148,10 +182,11 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
                   child: Semantics(
                     button: true,
                     label: 'Tombol SOS darurat',
-                    child: GestureDetector(
+                    child: TactileTap(
                       onTap: _sendingSos ? null : _confirmAndSendSos,
                       onLongPress: _sendingSos ? null : _sendSos,
-                      child: Container(
+                      customBorder: const CircleBorder(),
+                      child: Ink(
                         width: 220,
                         height: 220,
                         decoration: const BoxDecoration(
@@ -159,15 +194,22 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
                           gradient: LinearGradient(
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
-                            colors: [ValerionTheme.coralRedLight, ValerionTheme.coralRedDark],
+                            colors: [
+                              ValerionTheme.coralRedLight,
+                              ValerionTheme.coralRedDark
+                            ],
                           ),
                           boxShadow: [
-                            BoxShadow(color: Color(0x55E5484D), blurRadius: 32, spreadRadius: 8),
+                            BoxShadow(
+                                color: Color(0x55E5484D),
+                                blurRadius: 32,
+                                spreadRadius: 8),
                           ],
                         ),
                         child: Center(
                           child: _sendingSos
-                              ? const CircularProgressIndicator(color: Colors.white)
+                              ? const CircularProgressIndicator(
+                                  color: Colors.white)
                               : const Text(
                                   'SOS',
                                   style: TextStyle(
@@ -201,7 +243,8 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
                       label: 'Obat Saya',
                       color: ValerionTheme.sageGreen,
                       onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const MedicationScreen()),
+                        MaterialPageRoute(
+                            builder: (_) => const MedicationScreen()),
                       ),
                     ),
                   ),
@@ -220,13 +263,18 @@ class _BigActionButton extends StatelessWidget {
   final String label;
   final Color color;
   final VoidCallback onTap;
-  const _BigActionButton({required this.icon, required this.label, required this.color, required this.onTap});
+  const _BigActionButton(
+      {required this.icon,
+      required this.label,
+      required this.color,
+      required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return TactileTap(
       onTap: onTap,
-      child: Container(
+      borderRadius: BorderRadius.circular(20),
+      child: Ink(
         height: 96,
         decoration: BoxDecoration(
           color: ValerionTheme.white,
@@ -238,7 +286,11 @@ class _BigActionButton extends StatelessWidget {
           children: [
             Icon(icon, color: color, size: 32),
             const SizedBox(height: 6),
-            Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ValerionTheme.darkText)),
+            Text(label,
+                style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: ValerionTheme.darkText)),
           ],
         ),
       ),
@@ -252,7 +304,10 @@ class _CountdownDialog extends StatefulWidget {
   final int seconds;
   final String title;
   final String onExpireLabel;
-  const _CountdownDialog({required this.seconds, required this.title, required this.onExpireLabel});
+  const _CountdownDialog(
+      {required this.seconds,
+      required this.title,
+      required this.onExpireLabel});
 
   @override
   State<_CountdownDialog> createState() => _CountdownDialogState();
@@ -280,7 +335,8 @@ class _CountdownDialogState extends State<_CountdownDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 22)),
+      title: Text(widget.title,
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 22)),
       content: Text(
         'SOS akan dikirim dalam $_remaining detik.',
         style: const TextStyle(fontSize: 18),
@@ -292,8 +348,10 @@ class _CountdownDialogState extends State<_CountdownDialog> {
         ),
         ElevatedButton(
           onPressed: () => Navigator.of(context).pop(true),
-          style: ElevatedButton.styleFrom(backgroundColor: ValerionTheme.coralRed),
-          child: Text(widget.onExpireLabel, style: const TextStyle(fontSize: 18)),
+          style:
+              ElevatedButton.styleFrom(backgroundColor: ValerionTheme.coralRed),
+          child:
+              Text(widget.onExpireLabel, style: const TextStyle(fontSize: 18)),
         ),
       ],
     );
@@ -324,10 +382,14 @@ class _FallCountdownOverlay extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.warning_amber_rounded, color: Colors.white, size: 96),
+              const Icon(Icons.warning_amber_rounded,
+                  color: Colors.white, size: 96),
               const SizedBox(height: 16),
               const Text('TERDETEKSI JATUH',
-                  style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: Colors.white)),
+                  style: TextStyle(
+                      fontSize: 34,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white)),
               const SizedBox(height: 8),
               Text('Mengirim SOS dalam $countdown detik',
                   style: const TextStyle(fontSize: 22, color: Colors.white)),
@@ -342,7 +404,8 @@ class _FallCountdownOverlay extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 20),
                   ),
                   child: const Text('SAYA BAIK-BAIK SAJA',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                      style:
+                          TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
                 ),
               ),
               const SizedBox(height: 12),
@@ -355,7 +418,8 @@ class _FallCountdownOverlay extends StatelessWidget {
                     side: const BorderSide(color: Colors.white),
                     padding: const EdgeInsets.symmetric(vertical: 20),
                   ),
-                  child: const Text('KIRIM SOS SEKARANG', style: TextStyle(fontSize: 20)),
+                  child: const Text('KIRIM SOS SEKARANG',
+                      style: TextStyle(fontSize: 20)),
                 ),
               ),
             ],

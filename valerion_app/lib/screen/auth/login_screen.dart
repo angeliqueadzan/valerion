@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,12 +10,15 @@ import '../../service/firebase_auth_service.dart';
 import '../../widget/neumorphic_widgets.dart';
 
 /// Firebase Phone Auth entry point. On success the backend issues a session JWT
-/// and [AuthProvider] holds it; the app root then routes by role.
+/// (POST /api/v1/auth/register) and [AuthProvider] holds it; the app root then
+/// routes by role.
 ///
-/// Reconstruction note: the original login flow was a stub (v1 audit 1.6/9.1).
-/// This wires the real OTP flow; it needs Firebase Phone provider enabled and a
-/// valid google-services.json. In backend dev mode the phone number alone is
-/// enough to get a session even without a real OTP.
+/// For local testing without real SMS, configure a fixed test number + OTP in
+/// Firebase Console (Authentication > Sign-in method > Phone > Phone numbers
+/// for testing) — no code change is needed here for that to work. In backend
+/// dev mode (no Firebase Admin credentials configured — see
+/// backend/internal/config/firebase.go) the phone number alone is enough to
+/// get a session even without a real Firebase project.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -29,10 +34,16 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _codeSent = false;
   bool _busy = false;
   String? _error;
+  String? _notice;
   String? _verificationId;
+  int? _resendToken;
+
+  Timer? _cooldownTimer;
+  int _resendSeconds = 0;
 
   @override
   void dispose() {
+    _cooldownTimer?.cancel();
     _phoneController.dispose();
     _otpController.dispose();
     super.dispose();
@@ -45,21 +56,52 @@ class _LoginScreenState extends State<LoginScreen> {
     return p;
   }
 
-  Future<void> _sendCode() async {
+  /// Client-side sanity check before even calling Firebase — E.164-ish: a
+  /// leading '+' and 9-15 digits. Firebase's own `invalid-phone-number` is
+  /// still the backstop (see [describeFirebaseAuthError]) for anything this
+  /// misses (e.g. a validly-shaped but non-existent number).
+  bool get _isValidPhone => RegExp(r'^\+\d{9,15}$').hasMatch(_normalizedPhone);
+
+  void _startResendCooldown() {
+    _cooldownTimer?.cancel();
+    setState(() => _resendSeconds = 60);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() {
+        _resendSeconds--;
+        if (_resendSeconds <= 0) t.cancel();
+      });
+    });
+  }
+
+  Future<void> _sendCode({bool isResend = false}) async {
+    if (!isResend && !_isValidPhone) {
+      setState(() => _error =
+          'Format nomor telepon tidak valid. Gunakan format 08xx atau +62xx.');
+      return;
+    }
+
     setState(() {
       _busy = true;
       _error = null;
+      _notice = null;
     });
     try {
       await _auth.verifyPhoneNumber(
         phoneNumber: _normalizedPhone,
-        onCodeSent: (id) {
+        forceResendingToken: isResend ? _resendToken : null,
+        onCodeSent: (id, resendToken) {
           if (!mounted) return;
           setState(() {
             _verificationId = id;
+            _resendToken = resendToken;
             _codeSent = true;
             _busy = false;
           });
+          _startResendCooldown();
         },
         onFailed: (msg) {
           if (!mounted) return;
@@ -69,6 +111,11 @@ class _LoginScreenState extends State<LoginScreen> {
           });
         },
         onAutoVerified: (idToken) => _finish(idToken),
+        onAutoRetrievalTimeout: (_) {
+          if (!mounted) return;
+          setState(() => _notice =
+              'Deteksi otomatis kode berakhir. Masukkan kode OTP secara manual, atau kirim ulang.');
+        },
       );
     } catch (e) {
       if (!mounted) return;
@@ -84,6 +131,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _notice = null;
     });
     try {
       final idToken = await _auth.signInWithSmsCode(
@@ -94,10 +142,23 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'Kode OTP salah atau kedaluwarsa.';
+        _error = describeFirebaseAuthError(e);
         _busy = false;
       });
     }
+  }
+
+  void _changeNumber() {
+    _cooldownTimer?.cancel();
+    setState(() {
+      _codeSent = false;
+      _verificationId = null;
+      _resendToken = null;
+      _resendSeconds = 0;
+      _error = null;
+      _notice = null;
+      _otpController.clear();
+    });
   }
 
   Future<void> _finish(String firebaseIdToken) async {
@@ -134,14 +195,19 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.favorite, size: 72, color: ValerionTheme.coralRed),
+                const Icon(Icons.favorite,
+                    size: 72, color: ValerionTheme.coralRed),
                 const SizedBox(height: 16),
                 const Text('Valerion',
-                    style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: ValerionTheme.deepTeal)),
+                    style: TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.bold,
+                        color: ValerionTheme.deepTeal)),
                 const SizedBox(height: 8),
                 const Text('Masuk dengan nomor telepon Anda',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 16, color: ValerionTheme.mutedText)),
+                    style: TextStyle(
+                        fontSize: 16, color: ValerionTheme.mutedText)),
                 const SizedBox(height: 32),
                 if (!_codeSent) ...[
                   TextField(
@@ -155,15 +221,19 @@ class _LoginScreenState extends State<LoginScreen> {
                   PrimaryGradientButton(
                     label: _busy ? 'MENGIRIM...' : 'KIRIM KODE OTP',
                     height: 64,
-                    onPressed: _busy ? null : _sendCode,
+                    onPressed: _busy ? null : () => _sendCode(),
                   ),
                 ] else ...[
                   TextField(
                     controller: _otpController,
                     keyboardType: TextInputType.number,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 28, letterSpacing: 8, fontWeight: FontWeight.bold),
-                    decoration: ValerionTheme.neumorphicInput(hintText: '______'),
+                    style: const TextStyle(
+                        fontSize: 28,
+                        letterSpacing: 8,
+                        fontWeight: FontWeight.bold),
+                    decoration:
+                        ValerionTheme.neumorphicInput(hintText: '______'),
                   ),
                   const SizedBox(height: 24),
                   PrimaryGradientButton(
@@ -171,16 +241,38 @@ class _LoginScreenState extends State<LoginScreen> {
                     height: 64,
                     onPressed: _busy ? null : _verifyCode,
                   ),
-                  TextButton(
-                    onPressed: _busy ? null : () => setState(() => _codeSent = false),
-                    child: const Text('Ganti nomor'),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      TextButton(
+                        onPressed: _busy ? null : _changeNumber,
+                        child: const Text('Ganti nomor'),
+                      ),
+                      TextButton(
+                        onPressed: (_busy || _resendSeconds > 0)
+                            ? null
+                            : () => _sendCode(isResend: true),
+                        child: Text(_resendSeconds > 0
+                            ? 'Kirim ulang (${_resendSeconds}s)'
+                            : 'Kirim Ulang Kode'),
+                      ),
+                    ],
                   ),
+                ],
+                if (_notice != null) ...[
+                  const SizedBox(height: 16),
+                  Text(_notice!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: ValerionTheme.mutedText, fontSize: 13)),
                 ],
                 if (_error != null) ...[
                   const SizedBox(height: 16),
                   Text(_error!,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(color: ValerionTheme.coralRed, fontSize: 14)),
+                      style: const TextStyle(
+                          color: ValerionTheme.coralRedDark, fontSize: 14)),
                 ],
               ],
             ),

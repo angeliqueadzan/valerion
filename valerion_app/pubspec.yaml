@@ -43,5 +43,15 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^3.0.0
 
+# speech_to_text 6.6.2's Android source has a dead v1-embedding registerWith()
+# that fails to compile on Flutter >=3.29 (upstream bug, not our code — see
+# third_party/speech_to_text/PATCH_NOTES.md). 7.x fixes it but needs web ^1.0.0,
+# which conflicts with the pinned firebase_messaging 14.9.4 (web ^0.5.1) — out
+# of scope here. Path override points at a vendored copy with only that dead
+# method removed; the plain ^6.6.2 constraint above stays for documentation.
+dependency_overrides:
+  speech_to_text:
+    path: ../third_party/speech_to_text
+
 flutter:
   uses-material-design: true
