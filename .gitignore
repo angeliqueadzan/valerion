@@ -4,7 +4,12 @@ valerion_app/.dart_tool/
 valerion_app/.flutter-plugins
 valerion_app/.flutter-plugins-dependencies
 valerion_app/build/
+valerion_app/android/build/
 valerion_app/android/.gradle/
+# Legacy GeneratedPluginRegistrant.java — Flutter tooling regenerates this on
+# every `pub get`/`analyze`/build regardless of deletion; MainActivity.kt uses
+# the modern Kotlin embedding and does not reference it.
+valerion_app/android/app/src/main/java/
 valerion_app/android/local.properties
 valerion_app/android/app/google-services.json
 valerion_app/android/key.properties

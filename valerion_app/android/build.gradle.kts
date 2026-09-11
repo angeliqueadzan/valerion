@@ -1,10 +1,3 @@
-plugins {
-    // Plugin versions shared by all subprojects. The Android Application plugin
-    // and the Flutter plugin loader are versioned in settings.gradle.kts.
-    id("org.jetbrains.kotlin.android") version "2.1.0" apply false
-    id("com.google.gms.google-services") version "4.4.2" apply false
-}
-
 allprojects {
     repositories {
         google()
