@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../provider/auth_provider.dart';
 import '../../service/api_service.dart';
+import '../../widget/neumorphic_widgets.dart';
 
 /// Shown once after first login, before any role-specific flow. Sets the
 /// account role via POST /auth/role (AGENTS.md <architecture>: one codebase,
@@ -52,7 +53,10 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
             children: [
               const Text('Anda menggunakan Valerion sebagai',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+                  style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: ValerionTheme.darkText)),
               const SizedBox(height: 32),
               _RoleCard(
                 icon: Icons.favorite,
@@ -71,7 +75,8 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
               ),
               if (_error != null) ...[
                 const SizedBox(height: 20),
-                Text(_error!, style: const TextStyle(color: ValerionTheme.coralRed)),
+                Text(_error!,
+                    style: const TextStyle(color: ValerionTheme.coralRedDark)),
               ],
               if (_busy) ...[
                 const SizedBox(height: 20),
@@ -102,9 +107,10 @@ class _RoleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return TactileTap(
       onTap: onTap,
-      child: Container(
+      borderRadius: BorderRadius.circular(20),
+      child: Ink(
         width: double.infinity,
         padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
@@ -117,7 +123,8 @@ class _RoleCard extends StatelessWidget {
             Container(
               width: 64,
               height: 64,
-              decoration: BoxDecoration(color: color.withOpacity(0.1), shape: BoxShape.circle),
+              decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.1), shape: BoxShape.circle),
               child: Icon(icon, color: color, size: 32),
             ),
             const SizedBox(width: 16),
@@ -126,9 +133,14 @@ class _RoleCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(title,
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+                      style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          color: ValerionTheme.darkText)),
                   const SizedBox(height: 4),
-                  Text(subtitle, style: const TextStyle(fontSize: 14, color: ValerionTheme.mutedText)),
+                  Text(subtitle,
+                      style: const TextStyle(
+                          fontSize: 14, color: ValerionTheme.mutedText)),
                 ],
               ),
             ),

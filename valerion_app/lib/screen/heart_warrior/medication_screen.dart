@@ -37,7 +37,8 @@ class _MedicationScreenState extends State<MedicationScreen> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: Text(action == 'skip' ? 'Lewati Dosis Ini' : 'Minum Sekarang',
               style: const TextStyle(fontWeight: FontWeight.bold)),
           content: Text(message, style: const TextStyle(fontSize: 16)),
@@ -71,13 +72,18 @@ class _MedicationScreenState extends State<MedicationScreen> {
         child: Builder(
           builder: (_) {
             if (provider.loading && provider.schedules.isEmpty) {
-              return const Center(child: CircularProgressIndicator(color: ValerionTheme.deepTeal));
+              return const Center(
+                  child:
+                      CircularProgressIndicator(color: ValerionTheme.deepTeal));
             }
             if (provider.error != null && provider.schedules.isEmpty) {
               return ListView(
                 children: [
                   const SizedBox(height: 120),
-                  Center(child: Text(provider.error!, style: const TextStyle(color: ValerionTheme.coralRed, fontSize: 16))),
+                  Center(
+                      child: Text(provider.error!,
+                          style: const TextStyle(
+                              color: ValerionTheme.coralRedDark, fontSize: 16))),
                 ],
               );
             }
@@ -86,9 +92,11 @@ class _MedicationScreenState extends State<MedicationScreen> {
                 children: const [
                   SizedBox(height: 120),
                   Center(
-                    child: Text('Belum ada jadwal obat.\nGuardian Anda yang menambahkannya.',
+                    child: Text(
+                        'Belum ada jadwal obat.\nGuardian Anda yang menambahkannya.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 16, color: ValerionTheme.mutedText)),
+                        style: TextStyle(
+                            fontSize: 16, color: ValerionTheme.mutedText)),
                   ),
                 ],
               );
@@ -127,17 +135,22 @@ class _MedCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(schedule.medicationName,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+              style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: ValerionTheme.darkText)),
           const SizedBox(height: 4),
           Text('${schedule.dose} • ${schedule.mealTimingLabel}',
-              style: const TextStyle(fontSize: 16, color: ValerionTheme.mutedText)),
+              style: const TextStyle(
+                  fontSize: 16, color: ValerionTheme.mutedText)),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             children: schedule.times
                 .map((t) => Chip(
                       label: Text(t, style: const TextStyle(fontSize: 15)),
-                      backgroundColor: ValerionTheme.deepTeal.withOpacity(0.1),
+                      backgroundColor:
+                          ValerionTheme.deepTeal.withValues(alpha: 0.1),
                     ))
                 .toList(),
           ),
@@ -147,7 +160,8 @@ class _MedCard extends StatelessWidget {
             child: ElevatedButton.icon(
               onPressed: onConfirm,
               icon: const Icon(Icons.check),
-              label: const Text('SUDAH DIMINUM', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              label: const Text('SUDAH DIMINUM',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: ValerionTheme.sageGreen,
                 padding: const EdgeInsets.symmetric(vertical: 16),

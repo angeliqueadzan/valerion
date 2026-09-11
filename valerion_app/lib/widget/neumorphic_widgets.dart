@@ -61,6 +61,53 @@ class PrimaryGradientButton extends StatelessWidget {
   }
 }
 
+/// Wraps [child] so it responds to a tap/long-press with Material's real
+/// ripple + press feedback, without changing the child's own layout or
+/// decoration — swap in for a bare `GestureDetector` on anything tappable.
+///
+/// `GestureDetector` alone gives zero visual confirmation that a tap
+/// registered, which matters most for elderly users and most of all on the
+/// SOS button: a hesitant re-tap on the one control that must never feel
+/// unresponsive is exactly the failure mode to avoid (senior-friendly UI
+/// review, reports-history/audit/2026-09-11_23-06_senior-friendly-ui-review.md).
+///
+/// Pass [borderRadius] for a rounded-rect target, or [customBorder] (e.g.
+/// `const CircleBorder()`) for a circular one — same convention
+/// [PrimaryGradientButton] already uses one level up. If [child] paints its
+/// own `BoxDecoration` (color/shadow), use `Ink` instead of `Container` for
+/// it so the decoration renders correctly underneath the ripple instead of
+/// hiding it.
+class TactileTap extends StatelessWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final BorderRadius? borderRadius;
+  final ShapeBorder? customBorder;
+
+  const TactileTap({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.onLongPress,
+    this.borderRadius,
+    this.customBorder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        borderRadius: customBorder == null ? borderRadius : null,
+        customBorder: customBorder,
+        child: child,
+      ),
+    );
+  }
+}
+
 /// Raised neumorphic tap target wrapping arbitrary [child] content.
 class NeumorphicButton extends StatelessWidget {
   final VoidCallback? onTap;

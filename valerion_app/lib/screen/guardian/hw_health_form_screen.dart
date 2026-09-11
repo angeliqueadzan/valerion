@@ -18,10 +18,22 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
   final _addressController = TextEditingController();
   final _allergyInputController = TextEditingController();
 
-  static const _diagnosisOptions = ['Gagal Jantung', 'Penyakit Jantung Koroner', 'Fibrilasi Atrium', 'Hipertensi', 'Lainnya'];
+  static const _diagnosisOptions = [
+    'Gagal Jantung',
+    'Penyakit Jantung Koroner',
+    'Fibrilasi Atrium',
+    'Hipertensi',
+    'Lainnya'
+  ];
   String _diagnosis = _diagnosisOptions.first;
 
-  static const _comorbidOptions = ['Diabetes', 'Hipertensi', 'Gagal Ginjal', 'Stroke', 'Lainnya'];
+  static const _comorbidOptions = [
+    'Diabetes',
+    'Hipertensi',
+    'Gagal Ginjal',
+    'Stroke',
+    'Lainnya'
+  ];
   final Set<String> _selectedComorbidities = {};
   final _comorbidOtherController = TextEditingController();
 
@@ -42,7 +54,9 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
 
   void _toggleComorbidity(String value) {
     setState(() {
-      _selectedComorbidities.contains(value) ? _selectedComorbidities.remove(value) : _selectedComorbidities.add(value);
+      _selectedComorbidities.contains(value)
+          ? _selectedComorbidities.remove(value)
+          : _selectedComorbidities.add(value);
     });
   }
 
@@ -70,8 +84,10 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
       _error = null;
     });
 
-    final comorbidities = _selectedComorbidities.where((c) => c != 'Lainnya').toList();
-    if (_selectedComorbidities.contains('Lainnya') && _comorbidOtherController.text.trim().isNotEmpty) {
+    final comorbidities =
+        _selectedComorbidities.where((c) => c != 'Lainnya').toList();
+    if (_selectedComorbidities.contains('Lainnya') &&
+        _comorbidOtherController.text.trim().isNotEmpty) {
       comorbidities.add(_comorbidOtherController.text.trim());
     }
 
@@ -86,9 +102,11 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
       });
       widget.onSubmitted();
     } on ApiException catch (e) {
-      setState(() => _error = e.message.isNotEmpty ? e.message : 'Gagal menyimpan data.');
+      setState(() =>
+          _error = e.message.isNotEmpty ? e.message : 'Gagal menyimpan data.');
     } catch (e) {
-      setState(() => _error = 'Gagal terhubung ke server. Periksa koneksi Anda.');
+      setState(
+          () => _error = 'Gagal terhubung ke server. Periksa koneksi Anda.');
     }
 
     setState(() => _submitting = false);
@@ -110,25 +128,40 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                   children: [
                     const Text(
                       'Lengkapi data kesehatan Heart Warrior yang baru saja terhubung dengan Anda.',
-                      style: TextStyle(fontSize: 16, color: ValerionTheme.mutedText),
+                      style: TextStyle(
+                          fontSize: 16, color: ValerionTheme.mutedText),
                     ),
                     const SizedBox(height: 24),
-                    const Text('Nama Heart Warrior', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ValerionTheme.darkText)),
+                    const Text('Nama Heart Warrior',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: ValerionTheme.darkText)),
                     const SizedBox(height: 8),
                     TextField(
                       controller: _nameController,
-                      decoration: ValerionTheme.neumorphicInput(hintText: 'Nama lengkap'),
+                      decoration: ValerionTheme.neumorphicInput(
+                          hintText: 'Nama lengkap'),
                     ),
                     const SizedBox(height: 20),
-                    const Text('Usia', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ValerionTheme.darkText)),
+                    const Text('Usia',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: ValerionTheme.darkText)),
                     const SizedBox(height: 8),
                     TextField(
                       controller: _ageController,
                       keyboardType: TextInputType.number,
-                      decoration: ValerionTheme.neumorphicInput(hintText: 'Contoh: 68'),
+                      decoration:
+                          ValerionTheme.neumorphicInput(hintText: 'Contoh: 68'),
                     ),
                     const SizedBox(height: 20),
-                    const Text('Diagnosis Utama', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ValerionTheme.darkText)),
+                    const Text('Diagnosis Utama',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: ValerionTheme.darkText)),
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
@@ -140,29 +173,49 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                         child: DropdownButton<String>(
                           value: _diagnosis,
                           isExpanded: true,
-                          items: _diagnosisOptions.map((d) => DropdownMenuItem(value: d, child: Text(d))).toList(),
-                          onChanged: (v) => setState(() => _diagnosis = v ?? _diagnosis),
+                          items: _diagnosisOptions
+                              .map((d) =>
+                                  DropdownMenuItem(value: d, child: Text(d)))
+                              .toList(),
+                          onChanged: (v) =>
+                              setState(() => _diagnosis = v ?? _diagnosis),
                         ),
                       ),
                     ),
                     const SizedBox(height: 20),
-                    const Text('Penyakit Penyerta', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ValerionTheme.darkText)),
+                    const Text('Penyakit Penyerta',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: ValerionTheme.darkText)),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 12,
                       runSpacing: 12,
                       children: _comorbidOptions.map((c) {
                         final selected = _selectedComorbidities.contains(c);
-                        return GestureDetector(
+                        return TactileTap(
                           onTap: () => _toggleComorbidity(c),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                          borderRadius: BorderRadius.circular(12),
+                          child: Ink(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 12),
                             decoration: BoxDecoration(
-                              color: selected ? ValerionTheme.deepTeal : ValerionTheme.white,
+                              color: selected
+                                  ? ValerionTheme.deepTeal
+                                  : ValerionTheme.white,
                               borderRadius: BorderRadius.circular(12),
-                              boxShadow: selected ? null : ValerionTheme.neumorphicShadow,
+                              boxShadow: selected
+                                  ? null
+                                  : ValerionTheme.neumorphicShadow,
                             ),
-                            child: Text(c, style: TextStyle(fontSize: 16, color: selected ? Colors.white : ValerionTheme.darkText, fontWeight: FontWeight.w500)),
+                            child: Text(c,
+                                style: TextStyle(
+                                    fontSize: 16,
+                                    color: selected
+                                        ? Colors.white
+                                        : ValerionTheme.darkText,
+                                    fontWeight: FontWeight.w500)),
                           ),
                         );
                       }).toList(),
@@ -171,18 +224,24 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                       const SizedBox(height: 12),
                       TextField(
                         controller: _comorbidOtherController,
-                        decoration: ValerionTheme.neumorphicInput(hintText: 'Sebutkan penyakit penyerta lainnya'),
+                        decoration: ValerionTheme.neumorphicInput(
+                            hintText: 'Sebutkan penyakit penyerta lainnya'),
                       ),
                     ],
                     const SizedBox(height: 20),
-                    const Text('Alergi', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ValerionTheme.darkText)),
+                    const Text('Alergi',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: ValerionTheme.darkText)),
                     const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
                           child: TextField(
                             controller: _allergyInputController,
-                            decoration: ValerionTheme.neumorphicInput(hintText: 'Contoh: Penisilin'),
+                            decoration: ValerionTheme.neumorphicInput(
+                                hintText: 'Contoh: Penisilin'),
                             onSubmitted: (_) => _addAllergy(),
                           ),
                         ),
@@ -191,7 +250,8 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                           onTap: _addAllergy,
                           radius: 16,
                           padding: const EdgeInsets.all(18),
-                          child: const Icon(Icons.add, color: ValerionTheme.deepTeal),
+                          child: const Icon(Icons.add,
+                              color: ValerionTheme.deepTeal),
                         ),
                       ],
                     ),
@@ -200,24 +260,34 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children: _allergies.map((a) => Chip(
-                          label: Text(a),
-                          onDeleted: () => _removeAllergy(a),
-                          backgroundColor: ValerionTheme.coralRed.withOpacity(0.1),
-                        )).toList(),
+                        children: _allergies
+                            .map((a) => Chip(
+                                  label: Text(a),
+                                  onDeleted: () => _removeAllergy(a),
+                                  backgroundColor: ValerionTheme.coralRed
+                                      .withValues(alpha: 0.1),
+                                ))
+                            .toList(),
                       ),
                     ],
                     const SizedBox(height: 20),
-                    const Text('Alamat Rumah', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ValerionTheme.darkText)),
+                    const Text('Alamat Rumah',
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: ValerionTheme.darkText)),
                     const SizedBox(height: 8),
                     TextField(
                       controller: _addressController,
                       maxLines: 2,
-                      decoration: ValerionTheme.neumorphicInput(hintText: 'Alamat lengkap tempat tinggal'),
+                      decoration: ValerionTheme.neumorphicInput(
+                          hintText: 'Alamat lengkap tempat tinggal'),
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: 16),
-                      Text(_error!, style: const TextStyle(color: ValerionTheme.coralRed, fontSize: 14)),
+                      Text(_error!,
+                          style: const TextStyle(
+                              color: ValerionTheme.coralRedDark, fontSize: 14)),
                     ],
                     const SizedBox(height: 24),
                   ],

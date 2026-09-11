@@ -134,7 +134,7 @@ class _GuardianPairingScreenState extends State<GuardianPairingScreen> {
                               ),
                               if (_error != null) ...[
                                 const SizedBox(height: 12),
-                                Text(_error!, style: const TextStyle(color: ValerionTheme.coralRed, fontSize: 14)),
+                                Text(_error!, style: const TextStyle(color: ValerionTheme.coralRedDark, fontSize: 14)),
                               ],
                               const SizedBox(height: 24),
                               PrimaryGradientButton(

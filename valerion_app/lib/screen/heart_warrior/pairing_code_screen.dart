@@ -56,7 +56,9 @@ class _PairingCodeScreenState extends State<PairingCodeScreen> {
     if (_code == null) return;
     Clipboard.setData(ClipboardData(text: _code!));
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Kode disalin!'), backgroundColor: ValerionTheme.sageGreen),
+      const SnackBar(
+          content: Text('Kode disalin!'),
+          backgroundColor: ValerionTheme.sageGreen),
     );
   }
 
@@ -74,28 +76,41 @@ class _PairingCodeScreenState extends State<PairingCodeScreen> {
                     ? Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.error_outline, size: 64, color: ValerionTheme.coralRed),
+                          const Icon(Icons.error_outline,
+                              size: 64, color: ValerionTheme.coralRed),
                           const SizedBox(height: 16),
-                          Text(_error!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, color: ValerionTheme.darkText)),
+                          Text(_error!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  fontSize: 18, color: ValerionTheme.darkText)),
                           const SizedBox(height: 24),
-                          PrimaryGradientButton(label: 'COBA LAGI', radius: 16, height: 64, onPressed: _loadCode),
+                          PrimaryGradientButton(
+                              label: 'COBA LAGI',
+                              radius: 16,
+                              height: 64,
+                              onPressed: _loadCode),
                         ],
                       )
                     : Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.family_restroom, size: 72, color: ValerionTheme.deepTeal),
+                          const Icon(Icons.family_restroom,
+                              size: 72, color: ValerionTheme.deepTeal),
                           const SizedBox(height: 24),
                           const Text(
                             'Kode Pairing Anda',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: ValerionTheme.darkText),
+                            style: TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.bold,
+                                color: ValerionTheme.darkText),
                           ),
                           const SizedBox(height: 8),
                           const Text(
                             'Berikan kode ini kepada Guardian Anda untuk menghubungkan akun.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 16, color: ValerionTheme.mutedText),
+                            style: TextStyle(
+                                fontSize: 16, color: ValerionTheme.mutedText),
                           ),
                           const SizedBox(height: 32),
                           Container(
@@ -118,20 +133,28 @@ class _PairingCodeScreenState extends State<PairingCodeScreen> {
                             ),
                           ),
                           const SizedBox(height: 16),
-                          GestureDetector(
+                          TactileTap(
                             onTap: _copyCode,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                            borderRadius: BorderRadius.circular(16),
+                            child: Ink(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 20, vertical: 12),
                               decoration: BoxDecoration(
-                                color: ValerionTheme.deepTeal.withOpacity(0.1),
+                                color: ValerionTheme.deepTeal
+                                    .withValues(alpha: 0.1),
                                 borderRadius: BorderRadius.circular(16),
                               ),
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.copy, size: 20, color: ValerionTheme.deepTeal),
+                                  Icon(Icons.copy,
+                                      size: 20, color: ValerionTheme.deepTeal),
                                   SizedBox(width: 8),
-                                  Text('Salin Kode', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ValerionTheme.deepTeal)),
+                                  Text('Salin Kode',
+                                      style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w600,
+                                          color: ValerionTheme.deepTeal)),
                                 ],
                               ),
                             ),

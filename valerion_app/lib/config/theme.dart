@@ -27,7 +27,11 @@ class ValerionTheme {
   static const Color softWhite = Color(0xFFF1F3F5);
   static const Color white = Color(0xFFFFFFFF);
   static const Color darkText = Color(0xFF1F2933);
-  static const Color mutedText = Color(0xFF6B7785);
+  // Darkened from 0xFF6B7785 (4.10:1 on softWhite — fails WCAG AA 4.5:1).
+  // 0xFF54606D measures 5.77:1 on softWhite / 6.42:1 on white — verified via
+  // the WCAG relative-luminance formula, not estimated. Same hue family, just
+  // darker; no call site needs to change since the constant name is unchanged.
+  static const Color mutedText = Color(0xFF54606D);
   static const Color placeholder = Color(0xFFB4BDC6);
   static const Color border = Color(0xFFDCE1E6);
 

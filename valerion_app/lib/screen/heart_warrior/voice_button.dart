@@ -78,7 +78,9 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
           if (mounted) {
             setState(() => _isListening = false);
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Kesalahan suara: ${e.errorMsg}'), backgroundColor: ValerionTheme.coralRed),
+              SnackBar(
+                  content: Text('Kesalahan suara: ${e.errorMsg}'),
+                  backgroundColor: ValerionTheme.coralRed),
             );
           }
         },
@@ -115,7 +117,9 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
 
     await _checkConnectivity();
     if (_isOffline) {
-      _triggerSOS(subtitle: 'Tidak ada koneksi internet. Gunakan tombol SOS untuk memanggil bantuan.');
+      _triggerSOS(
+          subtitle:
+              'Tidak ada koneksi internet. Gunakan tombol SOS untuk memanggil bantuan.');
       return;
     }
 
@@ -145,7 +149,8 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
 
     await _speech.listen(
       localeId: 'id-ID',
-      listenMode: stt.ListenMode.confirmation,
+      listenOptions:
+          stt.SpeechListenOptions(listenMode: stt.ListenMode.confirmation),
       onResult: (result) {
         if (result.finalResult) {
           _listenTimeoutTimer?.cancel();
@@ -167,7 +172,8 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('Izin Mikrofon Diperlukan', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Izin Mikrofon Diperlukan',
+            style: TextStyle(fontWeight: FontWeight.bold)),
         content: const Text(
           'Vale membutuhkan akses mikrofon untuk mendengar perintah suara Anda. '
           'Aktifkan izin mikrofon di Pengaturan aplikasi.',
@@ -263,22 +269,32 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 60, height: 4,
-            decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(2)),
+            width: 60,
+            height: 4,
+            decoration: BoxDecoration(
+                color: Colors.grey[300],
+                borderRadius: BorderRadius.circular(2)),
           ),
           const SizedBox(height: 24),
-          const Text('Vale Voice', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: ValerionTheme.deepTeal)),
+          const Text('Vale Voice',
+              style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: ValerionTheme.deepTeal)),
           const SizedBox(height: 8),
           Text(
-            _isListening ? 'Mendengarkan...' : 'Tekan mikrofon dan katakan perintah Anda',
-            style: const TextStyle(fontSize: 16, color: ValerionTheme.mutedText),
+            _isListening
+                ? 'Mendengarkan...'
+                : 'Tekan mikrofon dan katakan perintah Anda',
+            style:
+                const TextStyle(fontSize: 16, color: ValerionTheme.mutedText),
           ),
           if (_isOffline)
             Container(
               margin: const EdgeInsets.only(top: 12),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               decoration: BoxDecoration(
-                color: ValerionTheme.coralRed.withOpacity(0.1),
+                color: ValerionTheme.coralRed.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: const Row(
@@ -289,24 +305,32 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
                   Flexible(
                     child: Text(
                       'Tidak ada koneksi internet. Vale tidak tersedia — tekan mikrofon untuk SOS.',
-                      style: TextStyle(fontSize: 13, color: ValerionTheme.coralRed, fontWeight: FontWeight.w500),
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: ValerionTheme.coralRedDark,
+                          fontWeight: FontWeight.w500),
                     ),
                   ),
                 ],
               ),
             )
-          else if (_speechInitialized && !_speechAvailable && !_permissionPermanentlyDenied)
+          else if (_speechInitialized &&
+              !_speechAvailable &&
+              !_permissionPermanentlyDenied)
             Container(
               margin: const EdgeInsets.only(top: 12),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               decoration: BoxDecoration(
-                color: ValerionTheme.warningYellow.withOpacity(0.15),
+                color: ValerionTheme.warningYellow.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: const Text(
                 'Perintah suara tidak tersedia di perangkat ini. Gunakan tombol SOS untuk keadaan darurat.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: ValerionTheme.darkText, fontWeight: FontWeight.w500),
+                style: TextStyle(
+                    fontSize: 13,
+                    color: ValerionTheme.darkText,
+                    fontWeight: FontWeight.w500),
               ),
             ),
           if (_consecutiveUnknown > 0)
@@ -314,12 +338,15 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
               margin: const EdgeInsets.only(top: 8),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
-                color: ValerionTheme.warningYellow.withOpacity(0.15),
+                color: ValerionTheme.warningYellow.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
                 'Peringatan: ${2 - _consecutiveUnknown} percobaan tersisa sebelum SOS otomatis',
-                style: const TextStyle(fontSize: 14, color: ValerionTheme.warningYellow, fontWeight: FontWeight.w500),
+                style: const TextStyle(
+                    fontSize: 14,
+                    color: ValerionTheme.warningYellow,
+                    fontWeight: FontWeight.w500),
               ),
             ),
           const SizedBox(height: 32),
@@ -335,16 +362,25 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
                     ? const LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [ValerionTheme.coralRedLight, ValerionTheme.coralRedDark],
+                        colors: [
+                          ValerionTheme.coralRedLight,
+                          ValerionTheme.coralRedDark
+                        ],
                       )
                     : const LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [ValerionTheme.deepTealLight, ValerionTheme.deepTealDark],
+                        colors: [
+                          ValerionTheme.deepTealLight,
+                          ValerionTheme.deepTealDark
+                        ],
                       ),
                 boxShadow: [
                   BoxShadow(
-                    color: (_isListening ? ValerionTheme.coralRed : ValerionTheme.deepTeal).withOpacity(0.3),
+                    color: (_isListening
+                            ? ValerionTheme.coralRed
+                            : ValerionTheme.deepTeal)
+                        .withValues(alpha: 0.3),
                     blurRadius: _isListening ? 24 : 15,
                     spreadRadius: _isListening ? 6 : 3,
                   ),
@@ -353,7 +389,8 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
               child: _isProcessing
                   ? const Padding(
                       padding: EdgeInsets.all(28),
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 3),
+                      child: CircularProgressIndicator(
+                          color: Colors.white, strokeWidth: 3),
                     )
                   : Icon(
                       _isListening ? Icons.mic : Icons.mic_none,
@@ -375,16 +412,17 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: _response!.isDARURAT
-                    ? ValerionTheme.coralRed.withOpacity(0.1)
+                    ? ValerionTheme.coralRed.withValues(alpha: 0.1)
                     : _response!.isTIDAK_DIKENAL
-                        ? ValerionTheme.warningYellow.withOpacity(0.1)
-                        : ValerionTheme.deepTeal.withOpacity(0.1),
+                        ? ValerionTheme.warningYellow.withValues(alpha: 0.1)
+                        : ValerionTheme.deepTeal.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Intent: ${_response!.intent}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text('Intent: ${_response!.intent}',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
                   if (_response!.message.isNotEmpty) Text(_response!.message),
                 ],
               ),

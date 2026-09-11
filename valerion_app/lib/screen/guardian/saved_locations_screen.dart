@@ -53,7 +53,9 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       final list = resp['data'] as List? ?? [];
       if (!mounted) return;
       setState(() {
-        _locations = list.map((e) => SavedLocation.fromJson(e as Map<String, dynamic>)).toList();
+        _locations = list
+            .map((e) => SavedLocation.fromJson(e as Map<String, dynamic>))
+            .toList();
         _loading = false;
       });
     } catch (e) {
@@ -72,13 +74,17 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('Hapus lokasi?', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Hapus lokasi?',
+            style: TextStyle(fontWeight: FontWeight.bold)),
         content: Text('${location.name} akan dihapus dari daftar lokasi.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('BATAL')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('BATAL')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: ValerionTheme.coralRed),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: ValerionTheme.coralRed),
             child: const Text('HAPUS'),
           ),
         ],
@@ -125,11 +131,18 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
         child: const Icon(Icons.add, color: Colors.white),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator(color: ValerionTheme.deepTeal))
+          ? const Center(
+              child: CircularProgressIndicator(color: ValerionTheme.deepTeal))
           : _error != null
-              ? Center(child: Text(_error!, style: const TextStyle(color: ValerionTheme.coralRed, fontSize: 16)))
+              ? Center(
+                  child: Text(_error!,
+                      style: const TextStyle(
+                          color: ValerionTheme.coralRedDark, fontSize: 16)))
               : _locations.isEmpty
-                  ? const Center(child: Text('Belum ada lokasi tersimpan', style: TextStyle(fontSize: 16, color: ValerionTheme.mutedText)))
+                  ? const Center(
+                      child: Text('Belum ada lokasi tersimpan',
+                          style: TextStyle(
+                              fontSize: 16, color: ValerionTheme.mutedText)))
                   : ListView(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                       children: [
@@ -139,7 +152,11 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                               padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
                               child: Text(
                                 _categoryLabels[cat]!,
-                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: ValerionTheme.mutedText, letterSpacing: 0.5),
+                                style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                    color: ValerionTheme.mutedText,
+                                    letterSpacing: 0.5),
                               ),
                             ),
                             for (final l in grouped[cat]!)
@@ -154,21 +171,36 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                                 child: Row(
                                   children: [
                                     Container(
-                                      width: 44, height: 44,
-                                      decoration: BoxDecoration(color: _categoryColors[cat]!.withOpacity(0.15), shape: BoxShape.circle),
-                                      child: Icon(_categoryIcons[cat], color: _categoryColors[cat], size: 22),
+                                      width: 44,
+                                      height: 44,
+                                      decoration: BoxDecoration(
+                                          color: _categoryColors[cat]!
+                                              .withValues(alpha: 0.15),
+                                          shape: BoxShape.circle),
+                                      child: Icon(_categoryIcons[cat],
+                                          color: _categoryColors[cat],
+                                          size: 22),
                                     ),
                                     const SizedBox(width: 12),
                                     Expanded(
-                                      child: Text(l.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ValerionTheme.darkText)),
+                                      child: Text(l.name,
+                                          style: const TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w600,
+                                              color: ValerionTheme.darkText)),
                                     ),
                                     cat == 'home'
                                         ? Tooltip(
-                                            message: 'Rumah tidak dapat dihapus',
-                                            child: Icon(Icons.delete_outline, color: ValerionTheme.placeholder),
+                                            message:
+                                                'Rumah tidak dapat dihapus',
+                                            child: Icon(Icons.delete_outline,
+                                                color:
+                                                    ValerionTheme.placeholder),
                                           )
                                         : IconButton(
-                                            icon: const Icon(Icons.delete_outline, color: ValerionTheme.coralRed),
+                                            icon: const Icon(
+                                                Icons.delete_outline,
+                                                color: ValerionTheme.coralRed),
                                             onPressed: () => _delete(l),
                                           ),
                                   ],
@@ -247,7 +279,8 @@ class _AddLocationSheetState extends State<_AddLocationSheet> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: Container(
         decoration: const BoxDecoration(
           color: ValerionTheme.white,
@@ -259,21 +292,34 @@ class _AddLocationSheetState extends State<_AddLocationSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Tambah Lokasi', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+              const Text('Tambah Lokasi',
+                  style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: ValerionTheme.darkText)),
               const SizedBox(height: 16),
               TextField(
                 controller: _nameController,
-                decoration: ValerionTheme.neumorphicInput(labelText: 'Nama Lokasi', hintText: 'cth. Rumah Pak Kanto'),
+                decoration: ValerionTheme.neumorphicInput(
+                    labelText: 'Nama Lokasi', hintText: 'cth. Rumah Pak Kanto'),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                initialValue: _category,
-                decoration: ValerionTheme.neumorphicInput(labelText: 'Kategori'),
+                value: _category,
+                decoration:
+                    ValerionTheme.neumorphicInput(labelText: 'Kategori'),
                 items: [
-                  DropdownMenuItem(value: 'home', enabled: !widget.hasHome, child: Text('Rumah${widget.hasHome ? ' (sudah ada)' : ''}')),
-                  const DropdownMenuItem(value: 'office', child: Text('Kantor')),
-                  const DropdownMenuItem(value: 'hospital', child: Text('Rumah Sakit')),
-                  const DropdownMenuItem(value: 'custom', child: Text('Lainnya')),
+                  DropdownMenuItem(
+                      value: 'home',
+                      enabled: !widget.hasHome,
+                      child:
+                          Text('Rumah${widget.hasHome ? ' (sudah ada)' : ''}')),
+                  const DropdownMenuItem(
+                      value: 'office', child: Text('Kantor')),
+                  const DropdownMenuItem(
+                      value: 'hospital', child: Text('Rumah Sakit')),
+                  const DropdownMenuItem(
+                      value: 'custom', child: Text('Lainnya')),
                 ],
                 onChanged: (v) => setState(() => _category = v ?? 'custom'),
               ),
@@ -283,23 +329,29 @@ class _AddLocationSheetState extends State<_AddLocationSheet> {
                   Expanded(
                     child: TextField(
                       controller: _latController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                      decoration: ValerionTheme.neumorphicInput(labelText: 'Latitude', hintText: '-6.9147'),
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true, signed: true),
+                      decoration: ValerionTheme.neumorphicInput(
+                          labelText: 'Latitude', hintText: '-6.9147'),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: TextField(
                       controller: _lngController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                      decoration: ValerionTheme.neumorphicInput(labelText: 'Longitude', hintText: '107.6098'),
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true, signed: true),
+                      decoration: ValerionTheme.neumorphicInput(
+                          labelText: 'Longitude', hintText: '107.6098'),
                     ),
                   ),
                 ],
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!, style: const TextStyle(color: ValerionTheme.coralRed, fontSize: 14)),
+                Text(_error!,
+                    style: const TextStyle(
+                        color: ValerionTheme.coralRedDark, fontSize: 14)),
               ],
               const SizedBox(height: 20),
               SizedBox(
@@ -307,7 +359,11 @@ class _AddLocationSheetState extends State<_AddLocationSheet> {
                 child: ElevatedButton(
                   onPressed: _saving ? null : _save,
                   child: _saving
-                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white))
                       : const Text('Simpan'),
                 ),
               ),

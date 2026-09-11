@@ -10,13 +10,16 @@ class ProfileScreen extends StatelessWidget {
   final bool hwLinked;
   final VoidCallback? onLoggedOut;
 
-  const ProfileScreen({super.key, this.hwName, this.hwLinked = false, this.onLoggedOut});
+  const ProfileScreen(
+      {super.key, this.hwName, this.hwLinked = false, this.onLoggedOut});
 
   String _initials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    final parts =
+        name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
     if (parts.isEmpty) return '?';
     if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-    return (parts.first.substring(0, 1) + parts.last.substring(0, 1)).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1))
+        .toUpperCase();
   }
 
   Future<void> _confirmLogout(BuildContext context) async {
@@ -24,12 +27,16 @@ class ProfileScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('Yakin ingin keluar?', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Yakin ingin keluar?',
+            style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('BATAL')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('BATAL')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: ValerionTheme.coralRed),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: ValerionTheme.coralRed),
             child: const Text('KELUAR'),
           ),
         ],
@@ -47,7 +54,9 @@ class ProfileScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
-    final guardianName = user != null && user.phoneNumber.isNotEmpty ? user.phoneNumber : 'Guardian';
+    final guardianName = user != null && user.phoneNumber.isNotEmpty
+        ? user.phoneNumber
+        : 'Guardian';
 
     return Column(
       children: [
@@ -55,7 +64,11 @@ class ProfileScreen extends StatelessWidget {
           width: double.infinity,
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
           color: ValerionTheme.deepTeal,
-          child: const Text('Profil Guardian', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
+          child: const Text('Profil Guardian',
+              style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white)),
         ),
         Expanded(
           child: SingleChildScrollView(
@@ -63,14 +76,25 @@ class ProfileScreen extends StatelessWidget {
             child: Column(
               children: [
                 Container(
-                  width: 96, height: 96,
-                  decoration: BoxDecoration(color: ValerionTheme.deepTeal.withOpacity(0.1), shape: BoxShape.circle),
+                  width: 96,
+                  height: 96,
+                  decoration: BoxDecoration(
+                      color: ValerionTheme.deepTeal.withValues(alpha: 0.1),
+                      shape: BoxShape.circle),
                   child: Center(
-                    child: Text(_initials(guardianName), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: ValerionTheme.deepTeal)),
+                    child: Text(_initials(guardianName),
+                        style: const TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.bold,
+                            color: ValerionTheme.deepTeal)),
                   ),
                 ),
                 const SizedBox(height: 12),
-                Text(guardianName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+                Text(guardianName,
+                    style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: ValerionTheme.darkText)),
                 const SizedBox(height: 24),
                 Container(
                   width: double.infinity,
@@ -83,28 +107,46 @@ class ProfileScreen extends StatelessWidget {
                   child: Row(
                     children: [
                       Container(
-                        width: 56, height: 56,
-                        decoration: BoxDecoration(color: ValerionTheme.coralRed.withOpacity(0.1), shape: BoxShape.circle),
-                        child: const Icon(Icons.favorite, color: ValerionTheme.coralRed, size: 28),
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                            color:
+                                ValerionTheme.coralRed.withValues(alpha: 0.1),
+                            shape: BoxShape.circle),
+                        child: const Icon(Icons.favorite,
+                            color: ValerionTheme.coralRed, size: 28),
                       ),
                       const SizedBox(width: 16),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('HEART WARRIOR TERHUBUNG', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: ValerionTheme.mutedText, letterSpacing: 0.5)),
+                            const Text('HEART WARRIOR TERHUBUNG',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: ValerionTheme.mutedText,
+                                    letterSpacing: 0.5)),
                             const SizedBox(height: 4),
                             Text(
                               hwLinked ? (hwName ?? '-') : 'Belum terhubung',
-                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: ValerionTheme.darkText),
+                              style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: ValerionTheme.darkText),
                             ),
                             if (hwLinked) ...[
                               const SizedBox(height: 4),
                               const Row(
                                 children: [
-                                  Icon(Icons.check_circle, size: 16, color: ValerionTheme.sageGreen),
+                                  Icon(Icons.check_circle,
+                                      size: 16, color: ValerionTheme.sageGreen),
                                   SizedBox(width: 4),
-                                  Text('Terhubung', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ValerionTheme.sageGreen)),
+                                  Text('Terhubung',
+                                      style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: ValerionTheme.sageGreen)),
                                 ],
                               ),
                             ],
@@ -153,7 +195,9 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 24),
-                const Text('Valerion v1.0.0', style: TextStyle(fontSize: 12, color: ValerionTheme.mutedText)),
+                const Text('Valerion v1.0.0',
+                    style: TextStyle(
+                        fontSize: 12, color: ValerionTheme.mutedText)),
               ],
             ),
           ),
@@ -170,7 +214,12 @@ class _MenuTile extends StatelessWidget {
   final bool danger;
   final VoidCallback onTap;
 
-  const _MenuTile({required this.icon, required this.label, required this.color, this.danger = false, required this.onTap});
+  const _MenuTile(
+      {required this.icon,
+      required this.label,
+      required this.color,
+      this.danger = false,
+      required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -181,13 +230,21 @@ class _MenuTile extends StatelessWidget {
         child: Row(
           children: [
             Container(
-              width: 40, height: 40,
-              decoration: BoxDecoration(color: color.withOpacity(0.1), shape: BoxShape.circle),
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.1), shape: BoxShape.circle),
               child: Icon(icon, color: color, size: 20),
             ),
             const SizedBox(width: 16),
             Expanded(
-              child: Text(label, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: danger ? ValerionTheme.coralRed : ValerionTheme.darkText)),
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: danger
+                          ? ValerionTheme.coralRed
+                          : ValerionTheme.darkText)),
             ),
             const Icon(Icons.chevron_right, color: ValerionTheme.mutedText),
           ],

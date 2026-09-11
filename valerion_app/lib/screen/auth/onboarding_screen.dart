@@ -12,7 +12,8 @@ class OnboardingScreen extends StatefulWidget {
   final bool isHeartWarrior;
   final VoidCallback onDone;
 
-  const OnboardingScreen({super.key, required this.isHeartWarrior, required this.onDone});
+  const OnboardingScreen(
+      {super.key, required this.isHeartWarrior, required this.onDone});
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -43,14 +44,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget build(BuildContext context) {
     final points = widget.isHeartWarrior
         ? const [
-            _Point(Icons.mic, 'Vale Voice', 'Ucapkan perintah seperti "Tolong" atau "Obat saya".'),
-            _Point(Icons.sensors, 'Deteksi Jatuh', 'Ponsel memantau gerakan untuk mendeteksi jika Anda terjatuh.'),
-            _Point(Icons.location_on, 'Lokasi', 'Guardian dapat melihat lokasi Anda. Pelacakan tidak dapat dimatikan.'),
+            _Point(Icons.mic, 'Vale Voice',
+                'Ucapkan perintah seperti "Tolong" atau "Obat saya".'),
+            _Point(Icons.sensors, 'Deteksi Jatuh',
+                'Ponsel memantau gerakan untuk mendeteksi jika Anda terjatuh.'),
+            _Point(Icons.location_on, 'Lokasi',
+                'Guardian dapat melihat lokasi Anda. Pelacakan tidak dapat dimatikan.'),
           ]
         : const [
-            _Point(Icons.notifications_active, 'Notifikasi Darurat', 'Anda menerima SOS dan Yellow Alert dari Heart Warrior.'),
-            _Point(Icons.link, 'Pairing', 'Masukkan kode dari Heart Warrior untuk mulai memantau.'),
-            _Point(Icons.medical_services, 'Data Kesehatan', 'Anda mengisi jadwal obat dan data kesehatan Heart Warrior.'),
+            _Point(Icons.notifications_active, 'Notifikasi Darurat',
+                'Anda menerima SOS dan Yellow Alert dari Heart Warrior.'),
+            _Point(Icons.link, 'Pairing',
+                'Masukkan kode dari Heart Warrior untuk mulai memantau.'),
+            _Point(Icons.medical_services, 'Data Kesehatan',
+                'Anda mengisi jadwal obat dan data kesehatan Heart Warrior.'),
           ];
 
     return Scaffold(
@@ -63,7 +70,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             children: [
               const SizedBox(height: 12),
               const Text('Selamat datang di Valerion',
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+                  style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                      color: ValerionTheme.darkText)),
               const SizedBox(height: 24),
               Expanded(
                 child: ListView.separated(
@@ -99,7 +109,9 @@ class _Point extends StatelessWidget {
         Container(
           width: 48,
           height: 48,
-          decoration: BoxDecoration(color: ValerionTheme.deepTeal.withOpacity(0.1), shape: BoxShape.circle),
+          decoration: BoxDecoration(
+              color: ValerionTheme.deepTeal.withValues(alpha: 0.1),
+              shape: BoxShape.circle),
           child: Icon(icon, color: ValerionTheme.deepTeal),
         ),
         const SizedBox(width: 16),
@@ -107,9 +119,15 @@ class _Point extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+              Text(title,
+                  style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: ValerionTheme.darkText)),
               const SizedBox(height: 4),
-              Text(body, style: const TextStyle(fontSize: 14, color: ValerionTheme.mutedText)),
+              Text(body,
+                  style: const TextStyle(
+                      fontSize: 14, color: ValerionTheme.mutedText)),
             ],
           ),
         ),

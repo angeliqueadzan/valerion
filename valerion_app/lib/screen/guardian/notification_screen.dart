@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../config/theme.dart';
 import '../../model/guardian_notification.dart';
 import '../../service/api_service.dart';
+import '../../widget/neumorphic_widgets.dart';
 
 class NotificationScreen extends StatefulWidget {
   const NotificationScreen({super.key});
@@ -33,7 +34,10 @@ class _NotificationScreenState extends State<NotificationScreen> {
       final list = resp['data'] as List? ?? [];
       if (!mounted) return;
       setState(() {
-        _notifications = list.map((e) => GuardianNotification.fromJson(e as Map<String, dynamic>)).toList();
+        _notifications = list
+            .map(
+                (e) => GuardianNotification.fromJson(e as Map<String, dynamic>))
+            .toList();
         _loading = false;
       });
     } catch (e) {
@@ -50,8 +54,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
     setState(() {
       final i = _notifications.indexOf(n);
       _notifications[i] = GuardianNotification(
-        id: n.id, type: n.type, title: n.title, detail: n.detail,
-        createdAt: n.createdAt, readAt: DateTime.now(),
+        id: n.id,
+        type: n.type,
+        title: n.title,
+        detail: n.detail,
+        createdAt: n.createdAt,
+        readAt: DateTime.now(),
       );
     });
     try {
@@ -63,7 +71,13 @@ class _NotificationScreenState extends State<NotificationScreen> {
     setState(() {
       _notifications = _notifications
           .map((n) => n.isUnread
-              ? GuardianNotification(id: n.id, type: n.type, title: n.title, detail: n.detail, createdAt: n.createdAt, readAt: DateTime.now())
+              ? GuardianNotification(
+                  id: n.id,
+                  type: n.type,
+                  title: n.title,
+                  detail: n.detail,
+                  createdAt: n.createdAt,
+                  readAt: DateTime.now())
               : n)
           .toList();
     });
@@ -127,15 +141,27 @@ class _NotificationScreenState extends State<NotificationScreen> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.notifications, color: Colors.white, size: 28),
+                  const Icon(Icons.notifications,
+                      color: Colors.white, size: 28),
                   const SizedBox(width: 12),
-                  const Text('Notifikasi', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
+                  const Text('Notifikasi',
+                      style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white)),
                   if (unreadCount > 0) ...[
                     const SizedBox(width: 10),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(color: ValerionTheme.coralRed, borderRadius: BorderRadius.circular(12)),
-                      child: Text('$unreadCount baru', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                          color: ValerionTheme.coralRed,
+                          borderRadius: BorderRadius.circular(12)),
+                      child: Text('$unreadCount baru',
+                          style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white)),
                     ),
                   ],
                 ],
@@ -143,47 +169,76 @@ class _NotificationScreenState extends State<NotificationScreen> {
               if (unreadCount > 0)
                 TextButton(
                   onPressed: _markAllRead,
-                  child: const Text('Tandai semua dibaca', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                  child: const Text('Tandai semua dibaca',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600)),
                 ),
             ],
           ),
         ),
         Expanded(
           child: _loading
-              ? const Center(child: CircularProgressIndicator(color: ValerionTheme.deepTeal))
+              ? const Center(
+                  child:
+                      CircularProgressIndicator(color: ValerionTheme.deepTeal))
               : _error != null
-                  ? Center(child: Text(_error!, style: const TextStyle(color: ValerionTheme.coralRed, fontSize: 16)))
+                  ? Center(
+                      child: Text(_error!,
+                          style: const TextStyle(
+                              color: ValerionTheme.coralRedDark, fontSize: 16)))
                   : _notifications.isEmpty
-                      ? const Center(child: Text('Tidak ada notifikasi', style: TextStyle(fontSize: 16, color: ValerionTheme.mutedText)))
+                      ? const Center(
+                          child: Text('Tidak ada notifikasi',
+                              style: TextStyle(
+                                  fontSize: 16,
+                                  color: ValerionTheme.mutedText)))
                       : ListView.builder(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                           itemCount: _notifications.length,
                           itemBuilder: (context, i) {
                             final n = _notifications[i];
                             final color = _colorFor(n.type);
-                            return GestureDetector(
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: TactileTap(
                               onTap: () => _markRead(n),
-                              child: Container(
-                                margin: const EdgeInsets.only(bottom: 10),
+                              borderRadius: BorderRadius.circular(16),
+                              child: Ink(
                                 padding: const EdgeInsets.all(16),
                                 decoration: BoxDecoration(
-                                  color: n.isUnread ? ValerionTheme.deepTeal.withOpacity(0.06) : ValerionTheme.white,
+                                  color: n.isUnread
+                                      ? ValerionTheme.deepTeal
+                                          .withValues(alpha: 0.06)
+                                      : ValerionTheme.white,
                                   borderRadius: BorderRadius.circular(16),
-                                  border: n.isUnread ? Border.all(color: ValerionTheme.deepTeal.withOpacity(0.2)) : null,
-                                  boxShadow: n.isUnread ? null : ValerionTheme.neumorphicShadow,
+                                  border: n.isUnread
+                                      ? Border.all(
+                                          color: ValerionTheme.deepTeal
+                                              .withValues(alpha: 0.2))
+                                      : null,
+                                  boxShadow: n.isUnread
+                                      ? null
+                                      : ValerionTheme.neumorphicShadow,
                                 ),
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Container(
-                                      width: 44, height: 44,
-                                      decoration: BoxDecoration(color: color.withOpacity(0.15), shape: BoxShape.circle),
-                                      child: Icon(_iconFor(n.type), color: color, size: 22),
+                                      width: 44,
+                                      height: 44,
+                                      decoration: BoxDecoration(
+                                          color: color.withValues(alpha: 0.15),
+                                          shape: BoxShape.circle),
+                                      child: Icon(_iconFor(n.type),
+                                          color: color, size: 22),
                                     ),
                                     const SizedBox(width: 12),
                                     Expanded(
                                       child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
                                           Row(
                                             children: [
@@ -192,29 +247,48 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                                   n.title,
                                                   style: TextStyle(
                                                     fontSize: 16,
-                                                    fontWeight: n.isUnread ? FontWeight.bold : FontWeight.w600,
-                                                    color: ValerionTheme.darkText,
+                                                    fontWeight: n.isUnread
+                                                        ? FontWeight.bold
+                                                        : FontWeight.w600,
+                                                    color:
+                                                        ValerionTheme.darkText,
                                                   ),
                                                 ),
                                               ),
                                               if (n.isUnread)
                                                 Container(
-                                                  width: 10, height: 10,
-                                                  decoration: const BoxDecoration(color: ValerionTheme.coralRed, shape: BoxShape.circle),
+                                                  width: 10,
+                                                  height: 10,
+                                                  decoration:
+                                                      const BoxDecoration(
+                                                          color:
+                                                              ValerionTheme
+                                                                  .coralRed,
+                                                          shape:
+                                                              BoxShape.circle),
                                                 ),
                                             ],
                                           ),
                                           if (n.detail.isNotEmpty) ...[
                                             const SizedBox(height: 4),
-                                            Text(n.detail, style: const TextStyle(fontSize: 14, color: ValerionTheme.mutedText)),
+                                            Text(n.detail,
+                                                style: const TextStyle(
+                                                    fontSize: 14,
+                                                    color: ValerionTheme
+                                                        .mutedText)),
                                           ],
                                           const SizedBox(height: 6),
-                                          Text(_relativeTime(n.createdAt), style: const TextStyle(fontSize: 12, color: ValerionTheme.mutedText)),
+                                          Text(_relativeTime(n.createdAt),
+                                              style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color:
+                                                      ValerionTheme.mutedText)),
                                         ],
                                       ),
                                     ),
                                   ],
                                 ),
+                              ),
                               ),
                             );
                           },
