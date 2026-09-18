@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import '../../config/theme.dart';
@@ -7,6 +8,7 @@ import '../../provider/auth_provider.dart';
 import '../../provider/emergency_provider.dart';
 import '../../provider/fall_guard_provider.dart';
 import '../../provider/silent_mode_provider.dart';
+import '../../service/fall_guard_permissions.dart';
 import '../../widget/neumorphic_widgets.dart';
 import 'medication_screen.dart';
 import 'voice_button.dart';
@@ -25,9 +27,16 @@ class HeartWarriorHomeScreen extends StatefulWidget {
   State<HeartWarriorHomeScreen> createState() => _HeartWarriorHomeScreenState();
 }
 
-class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
+class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
+    with WidgetsBindingObserver {
   bool _sendingSos = false;
   bool _fallSosSent = false;
+
+  /// True when a FallGuard-critical permission (background location/sensors)
+  /// is missing — e.g. revoked later in Settings or killed by the OEM's
+  /// battery manager. FallGuard keeps running degraded; the banner tells the
+  /// HW exactly what to do instead of failing silently.
+  bool _permBanner = false;
 
   // Captured in initState so dispose() can detach the callback without touching
   // context. The provider lives at the app root and outlives this screen.
@@ -36,6 +45,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _fallGuard = context.read<FallGuardProvider>();
     _fallGuard.onCountdownExpired = _handleFallExpiry;
 
@@ -43,6 +53,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
       final emergency = context.read<EmergencyProvider>();
       await emergency.startBatteryMonitoring();
 
+      await _refreshPermissionBanner();
       final token = context.read<AuthProvider>().token ?? '';
       if (token.isNotEmpty) {
         await _fallGuard.start(authToken: token);
@@ -52,8 +63,23 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _fallGuard.onCountdownExpired = null;
     super.dispose();
+  }
+
+  /// Re-checks FallGuard permissions when the app returns from Settings (or
+  /// from the background after the OEM revoked something) so the banner
+  /// clears itself without requiring an app restart.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshPermissionBanner();
+  }
+
+  Future<void> _refreshPermissionBanner() async {
+    final status = await checkFallGuardPermissions();
+    if (!mounted) return;
+    setState(() => _permBanner = !status.fallGuardReady);
   }
 
   /// The FallGuard countdown reached 0 unacknowledged, or the HW tapped
@@ -86,24 +112,30 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
     }
   }
 
-  Future<void> _sendSos(
+  Future<bool> _sendSos(
       {String source = 'sos_manual', String? subtitle}) async {
-    if (_sendingSos) return;
+    if (_sendingSos) return false;
     setState(() => _sendingSos = true);
     final pos = await _currentPosition();
-    await context.read<EmergencyProvider>().triggerSOS(
-          pos.lat,
-          pos.lng,
-          accuracy: pos.acc,
-        );
-    if (!mounted) return;
+    final delivered =
+        await context.read<EmergencyProvider>().triggerSOS(
+              pos.lat,
+              pos.lng,
+              accuracy: pos.acc,
+              source: source,
+            );
+    if (!mounted) return delivered;
     setState(() => _sendingSos = false);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('SOS terkirim ke Guardian Anda.'),
-        backgroundColor: ValerionTheme.coralRed,
+      SnackBar(
+        content: Text(delivered
+            ? 'SOS terkirim ke Guardian Anda.'
+            : 'SOS belum terkirim. Periksa koneksi lalu tekan SOS lagi.'),
+        backgroundColor:
+            delivered ? ValerionTheme.coralRed : Colors.orange.shade800,
       ),
     );
+    return delivered;
   }
 
   Future<void> _confirmAndSendSos() async {
@@ -129,6 +161,40 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
       builder: (_) => ValeVoiceButton(
         onTriggerSOS: ({String? subtitle}) =>
             _sendSos(source: 'sos_auto_voice', subtitle: subtitle),
+      ),
+    );
+  }
+
+  /// Warning banner when FallGuard runs degraded (background location or
+  /// sensors revoked). Points to Settings; dismissing only hides it until
+  /// the next resume-check finds permissions still missing.
+  Widget _permissionBanner() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.orange.shade300),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.warning_amber_rounded,
+              color: Colors.orange.shade800, size: 32),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Text(
+              'Izin lokasi/sensor belum lengkap — deteksi jatuh berjalan terbatas.',
+              style: TextStyle(fontSize: 14, color: ValerionTheme.darkText),
+            ),
+          ),
+          TextButton(
+            onPressed: () async {
+              await openAppSettings();
+            },
+            child: const Text('PENGATURAN'),
+          ),
+        ],
       ),
     );
   }
@@ -170,6 +236,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
           padding: const EdgeInsets.all(24),
           child: Column(
             children: [
+              if (_permBanner) _permissionBanner(),
               const SizedBox(height: 8),
               const Text(
                 'Tekan tombol besar jika Anda butuh bantuan darurat',
@@ -259,6 +326,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen> {
 }
 
 class _BigActionButton extends StatelessWidget {
+
   final IconData icon;
   final String label;
   final Color color;

@@ -1,0 +1,64 @@
+import 'package:permission_handler/permission_handler.dart';
+
+/// Snapshot of the runtime permissions FallGuard depends on.
+///
+/// Critical for full operation: [locationAlways] (background GPS posts from
+/// the native foreground service) + [sensors] (BODY_SENSORS for the health
+/// foreground-service type on Android 14+). Notification/mic are supporting.
+class FallGuardPermissionStatus {
+  final PermissionStatus locationAlways;
+  final PermissionStatus sensors;
+  final PermissionStatus notification;
+  final PermissionStatus microphone;
+
+  const FallGuardPermissionStatus({
+    required this.locationAlways,
+    required this.sensors,
+    required this.notification,
+    required this.microphone,
+  });
+
+  /// Minimum for full FallGuard operation (background GPS + motion sensors).
+  bool get fallGuardReady =>
+      locationAlways.isGranted && sensors.isGranted;
+
+  /// True when a critical permission is permanently denied, i.e. only the
+  /// system Settings screen can still grant it — the UI must deep-link there
+  /// instead of re-showing a system dialog that will never appear.
+  bool get needsSettings =>
+      (!locationAlways.isGranted && locationAlways.isPermanentlyDenied) ||
+      (!sensors.isGranted && sensors.isPermanentlyDenied);
+}
+
+/// Reads the current permission state without showing any dialog.
+Future<FallGuardPermissionStatus> checkFallGuardPermissions() async {
+  return FallGuardPermissionStatus(
+    locationAlways: await Permission.locationAlways.status,
+    sensors: await Permission.sensors.status,
+    notification: await Permission.notification.status,
+    microphone: await Permission.microphone.status,
+  );
+}
+
+/// Staged FallGuard permission request for Heart Warriors.
+///
+/// Android requires location-foreground BEFORE location-background (a joint
+/// `locationAlways` request on first run is silently ignored on Android 11+),
+/// and Samsung/One UI shows one dialog at a time — so request step by step
+/// instead of one blind batch:
+///
+///   1. locationWhenInUse → 2. locationAlways → 3. sensors →
+///   4. notification → 5. microphone (Vale Voice, non-critical).
+Future<FallGuardPermissionStatus> requestFallGuardPermissions() async {
+  if (await Permission.locationWhenInUse.status.isDenied) {
+    await Permission.locationWhenInUse.request();
+  }
+  // Only meaningful after the foreground grant above; skipped otherwise.
+  if (await Permission.locationWhenInUse.isGranted) {
+    await Permission.locationAlways.request();
+  }
+  await Permission.sensors.request();
+  await Permission.notification.request();
+  await Permission.microphone.request();
+  return checkFallGuardPermissions();
+}

@@ -20,8 +20,23 @@ class MainActivity : FlutterActivity() {
                 "startService" -> {
                     // Dart hands down the JWT + API base URL so the service can
                     // post location updates while the app is backgrounded.
-                    FallGuardService.authToken = call.argument<String>("authToken")
-                    FallGuardService.apiBaseUrl = call.argument<String>("baseUrl")
+                    val token = call.argument<String>("authToken")
+                    val baseUrl = call.argument<String>("baseUrl")
+                    FallGuardService.authToken = token
+                    FallGuardService.apiBaseUrl = baseUrl
+
+                    // Persist for START_STICKY restarts: after process death
+                    // the service restarts without this call, and reads the
+                    // credentials back from the encrypted store instead.
+                    try {
+                        FallGuardService.credentialPrefs(this).edit()
+                            .putString("auth_token", token)
+                            .putString("api_base_url", baseUrl)
+                            .apply()
+                    } catch (e: Exception) {
+                        // Best-effort: in-memory vars above still work until
+                        // the next process death.
+                    }
 
                     val intent = Intent(this, FallGuardService::class.java)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -33,6 +48,14 @@ class MainActivity : FlutterActivity() {
                 }
                 "stopService" -> {
                     FallGuardService.markStopping()
+                    // Drop the persisted credentials so a later restart can
+                    // never post with a logged-out token.
+                    try {
+                        FallGuardService.credentialPrefs(this).edit().clear().apply()
+                    } catch (e: Exception) {
+                        // Best-effort: in-memory vars are still cleared below
+                        // via the service's own onDestroy path.
+                    }
                     val intent = Intent(this, FallGuardService::class.java)
                     stopService(intent)
                     result.success(true)

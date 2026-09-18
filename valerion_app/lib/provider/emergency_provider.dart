@@ -81,26 +81,47 @@ class EmergencyProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> triggerSOS(double lat, double lng, {double? accuracy}) async {
+  /// Sends the Red Alert SOS. Retries once after a short delay on failure
+  /// (transient network on the DARURAT path) and reports whether the alert
+  /// was actually recorded server-side. Callers MUST surface `false` to the
+  /// HW — a silent failure on this path is unacceptable.
+  ///
+  /// [source] must be one of `sos_manual`, `sos_auto_voice`, `fall_detected`
+  /// (see backend SOSRequest). A fall-sourced SOS is what makes the backend
+  /// write the `fall_events` row, so never default it away at call sites.
+  Future<bool> triggerSOS(double lat, double lng,
+      {double? accuracy, String source = 'sos_manual'}) async {
     _loading = true;
+    _error = null;
     notifyListeners();
 
     await refreshBatteryLevel();
 
-    try {
-      await _api.post('/emergency/sos', {
-        'latitude': lat,
-        'longitude': lng,
-        'accuracy_meters': accuracy,
-        'battery_level': _batteryLevel,
-        'patient_name': _patientName,
-      });
-    } catch (e) {
-      _error = e.toString();
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        await _api.post('/emergency/sos', {
+          'latitude': lat,
+          'longitude': lng,
+          'accuracy_meters': accuracy,
+          'battery_level': _batteryLevel,
+          'patient_name': _patientName,
+          'source': source,
+        });
+        _loading = false;
+        notifyListeners();
+        return true;
+      } catch (e) {
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(seconds: 3));
+          continue;
+        }
+        _error = e.toString();
+      }
     }
 
     _loading = false;
     notifyListeners();
+    return false;
   }
 
   Future<void> triggerYellowAlert(double lat, double lng, {
@@ -125,12 +146,18 @@ class EmergencyProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> fetchAlerts() async {
+  /// heartWarriorId is required for a Guardian caller (a Guardian may have
+  /// more than one linked HW) and unused for a HW caller viewing their own
+  /// alerts.
+  Future<void> fetchAlerts({String? heartWarriorId}) async {
     _loading = true;
     notifyListeners();
 
     try {
-      final resp = await _api.get('/emergency/alerts');
+      final path = heartWarriorId != null
+          ? '/emergency/alerts?heart_warrior_id=$heartWarriorId'
+          : '/emergency/alerts';
+      final resp = await _api.get(path);
       final list = resp['data'] as List? ?? [];
       _alerts = list.map((e) => EmergencyAlert.fromJson(e)).toList();
     } catch (e) {
@@ -141,9 +168,12 @@ class EmergencyProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> acknowledgeAlert(String id) async {
-    await _api.put('/emergency/alerts/$id/status', {'status': 'acknowledged'});
-    await fetchAlerts();
+  Future<void> acknowledgeAlert(String id, {String? heartWarriorId}) async {
+    final path = heartWarriorId != null
+        ? '/emergency/alerts/$id/status?heart_warrior_id=$heartWarriorId'
+        : '/emergency/alerts/$id/status';
+    await _api.put(path, {'status': 'acknowledged'});
+    await fetchAlerts(heartWarriorId: heartWarriorId);
   }
 
   bool get hasActiveRedAlert =>

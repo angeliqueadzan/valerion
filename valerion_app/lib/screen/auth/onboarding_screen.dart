@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../config/theme.dart';
+import '../../service/fall_guard_permissions.dart';
 import '../../widget/neumorphic_widgets.dart';
 
 /// Post-role, pre-pairing intro. Explains the always-on tracking (HW cannot
@@ -24,19 +25,47 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Future<void> _requestPermissionsAndContinue() async {
     setState(() => _requesting = true);
+    FallGuardPermissionStatus? hwStatus;
     if (widget.isHeartWarrior) {
-      await [
-        Permission.microphone,
-        Permission.locationWhenInUse,
-        Permission.locationAlways,
-        Permission.notification,
-        Permission.sensors,
-      ].request();
+      // Staged: foreground location first, then background, sensors,
+      // notification, mic — a joint batch is ignored by Android 11+.
+      hwStatus = await requestFallGuardPermissions();
     } else {
       await Permission.notification.request();
     }
     if (!mounted) return;
     setState(() => _requesting = false);
+    // Permanently denied critical permission: the system dialog will never
+    // appear again, so deep-link to Settings instead of silently continuing
+    // with a half-working FallGuard. Pairing is NOT blocked either way.
+    if (hwStatus != null && hwStatus.needsSettings && mounted) {
+      final open = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: const Text('Izin dibutuhkan'),
+          content: const Text(
+            'Deteksi jatuh butuh izin Lokasi (Selalu) dan Sensor. '
+            'Buka Pengaturan untuk mengaktifkannya — FallGuard tetap berjalan '
+            'dengan kemampuan terbatas sampai izin diberikan.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('NANTI'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: ValerionTheme.deepTeal),
+              child: const Text('BUKA PENGATURAN'),
+            ),
+          ],
+        ),
+      );
+      if (open == true) await openAppSettings();
+    }
     widget.onDone();
   }
 

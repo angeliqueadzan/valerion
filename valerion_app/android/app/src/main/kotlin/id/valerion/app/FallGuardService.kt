@@ -5,7 +5,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
@@ -17,6 +19,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -80,6 +84,27 @@ class FallGuardService : Service(), SensorEventListener {
 
         internal fun markStopping() {
             stoppingIntentionally = true
+        }
+
+        /**
+         * Encrypted store for the JWT + API base URL handed down by Dart.
+         * The in-memory companion vars die with the process, but a
+         * START_STICKY restart recreates the service WITHOUT a fresh
+         * startService() call — [sendLocationToBackend] falls back to these
+         * persisted values so background GPS posts survive process death.
+         * Cleared on explicit stop (logout).
+         */
+        internal fun credentialPrefs(context: Context): SharedPreferences {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                context,
+                "valerion_fallguard",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
         }
     }
 
@@ -193,16 +218,29 @@ class FallGuardService : Service(), SensorEventListener {
     }
 
     private fun sendLocationToBackend(latitude: Double, longitude: Double) {
-        val token = authToken ?: return
-        val baseUrl = apiBaseUrl ?: return
+        var token = authToken
+        var baseUrl = apiBaseUrl
+        if (token == null || baseUrl == null) {
+            // Process was restarted (START_STICKY) without a fresh
+            // startService() call — recover the persisted credentials.
+            try {
+                val prefs = credentialPrefs(applicationContext)
+                if (token == null) token = prefs.getString("auth_token", null)
+                if (baseUrl == null) baseUrl = prefs.getString("api_base_url", null)
+            } catch (e: Exception) {
+                // Encrypted store unreadable — skip this post, keep detecting.
+            }
+        }
+        val t = token ?: return
+        val b = baseUrl ?: return
 
         httpExecutor.execute {
             var connection: HttpURLConnection? = null
             try {
-                connection = (URL("$baseUrl/heart-warrior/location").openConnection() as HttpURLConnection).apply {
+                connection = (URL("$b/heart-warrior/location").openConnection() as HttpURLConnection).apply {
                     requestMethod = "PATCH"
                     setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("Authorization", "Bearer $token")
+                    setRequestProperty("Authorization", "Bearer $t")
                     connectTimeout = 15_000
                     readTimeout = 15_000
                     doOutput = true
@@ -298,6 +336,12 @@ class FallGuardService : Service(), SensorEventListener {
             } else {
                 startService(restartIntent)
             }
+        } else {
+            // Explicit stop (logout): drop the in-memory credentials too, so
+            // no post can fire afterwards with a discarded token. The
+            // encrypted store is cleared by MainActivity.stopService.
+            authToken = null
+            apiBaseUrl = null
         }
         stoppingIntentionally = false
     }

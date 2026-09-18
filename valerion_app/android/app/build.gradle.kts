@@ -62,5 +62,10 @@ dependencies {
     // NotificationCompat / ContextCompat used by FallGuardService.kt.
     implementation("androidx.core:core-ktx:1.13.1")
 
+    // EncryptedSharedPreferences: persists the JWT + API base URL handed down
+    // by Dart so a START_STICKY restart (process death) can keep PATCHing
+    // background location without waiting for the next startService() call.
+    implementation("androidx.security:security-crypto:1.1.0")
+
     implementation("androidx.multidex:multidex:2.0.1")
 }
