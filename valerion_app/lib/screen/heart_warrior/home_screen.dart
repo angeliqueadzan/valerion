@@ -8,6 +8,7 @@ import '../../provider/auth_provider.dart';
 import '../../provider/emergency_provider.dart';
 import '../../provider/fall_guard_provider.dart';
 import '../../provider/silent_mode_provider.dart';
+import '../../service/fall_alarm_service.dart';
 import '../../service/fall_guard_permissions.dart';
 import '../../widget/neumorphic_widgets.dart';
 import 'medication_screen.dart';
@@ -387,7 +388,16 @@ class _CountdownDialogState extends State<_CountdownDialog> {
   @override
   void initState() {
     super.initState();
+    // Manual-SOS countdown also alarms through Silent Mode (same rule as
+    // the fall overlay); stopped in dispose() on every exit path.
+    FallAlarmService.start();
     _tick();
+  }
+
+  @override
+  void dispose() {
+    FallAlarmService.stop();
+    super.dispose();
   }
 
   Future<void> _tick() async {
@@ -426,10 +436,10 @@ class _CountdownDialogState extends State<_CountdownDialog> {
   }
 }
 
-/// Full-screen FallGuard countdown. Loud/haptic cue belongs here and must fire
-/// regardless of Silent Mode (not wired to an audio asset in this
-/// reconstruction — see report).
-class _FallCountdownOverlay extends StatelessWidget {
+/// Full-screen FallGuard countdown. The loud alarm + vibration start with
+/// the overlay and stop when it leaves (cancel / send-now / SOS dispatched),
+/// firing regardless of Silent Mode via the ALARM audio stream.
+class _FallCountdownOverlay extends StatefulWidget {
   final int countdown;
   final VoidCallback onCancel;
   final Future<void> Function() onSendNow;
@@ -439,6 +449,23 @@ class _FallCountdownOverlay extends StatelessWidget {
     required this.onCancel,
     required this.onSendNow,
   });
+
+  @override
+  State<_FallCountdownOverlay> createState() => _FallCountdownOverlayState();
+}
+
+class _FallCountdownOverlayState extends State<_FallCountdownOverlay> {
+  @override
+  void initState() {
+    super.initState();
+    FallAlarmService.start();
+  }
+
+  @override
+  void dispose() {
+    FallAlarmService.stop();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -459,13 +486,13 @@ class _FallCountdownOverlay extends StatelessWidget {
                       fontWeight: FontWeight.bold,
                       color: Colors.white)),
               const SizedBox(height: 8),
-              Text('Mengirim SOS dalam $countdown detik',
+              Text('Mengirim SOS dalam ${widget.countdown} detik',
                   style: const TextStyle(fontSize: 22, color: Colors.white)),
               const SizedBox(height: 40),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: onCancel,
+                  onPressed: widget.onCancel,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.white,
                     foregroundColor: ValerionTheme.coralRed,
@@ -480,7 +507,7 @@ class _FallCountdownOverlay extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
-                  onPressed: onSendNow,
+                  onPressed: widget.onSendNow,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
                     side: const BorderSide(color: Colors.white),
