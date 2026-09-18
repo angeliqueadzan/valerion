@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import '../config/api_config.dart';
+import '../fall_detection/fall_detector.dart' as fd;
 import '../service/api_service.dart';
 import '../service/fall_guard_service.dart';
 
@@ -13,9 +13,11 @@ enum _AccelSource { native, fallback }
 
 /// FallGuard controller.
 ///
-/// Fall thresholds match AGENTS.md <fallguard>:
-///   - impact:   M >= 2.5 G   (M = sqrt(ax^2+ay^2+az^2) in G)
-///   - stillness: M <  0.3 G  sustained for 10 s -> probable fall
+/// Fall thresholds match AGENTS.md <fallguard> and Bab 3 (thesis-locked
+/// defaults — see fall_detection/fall_detector.dart):
+///   - impact:   M >= 2.5 G        (M = sqrt(ax^2+ay^2+az^2) in G)
+///   - stillness: |M-1| <= 0.3 G sustained for 10 s -> probable fall
+///   - gyro gate (Bab 4): angular velocity >= 1.5 rad/s at impact
 ///   - then: 15 s countdown with a CANCEL button; on unacknowledged expiry the
 ///     UI (via [onCountdownExpired]) sends the Red Alert SOS, which writes
 ///     fall_events server-side.
@@ -25,15 +27,31 @@ enum _AccelSource { native, fallback }
 /// `sensors_plus` is a foreground-only fallback, engaged when that stream
 /// errors or goes silent (one-way; re-primes to native on the next [start]).
 ///
+/// TODO(iOS future work): feed this same state machine from a CoreMotion
+/// bridge (bg task delivering accel+gyro samples in the [SensorSample]
+/// shape); no threshold change needed — math lives in fall_detector.dart.
+///
 /// Rise Safely Alert (lying-to-standing detection) is intentionally NOT
 /// implemented — it was cut from scope (AGENTS.md <forbidden-features>).
 class FallGuardProvider extends ChangeNotifier {
-  static const double impactThresholdG = 2.5;
-  static const double stillnessThresholdG = 0.3;
+  /// Thesis-locked defaults — keep in sync with fall_detector.dart; the
+  /// constructor parameter exists only for Bab 4 threshold sweeps.
+  static const double impactThresholdG = fd.defaultImpactThresholdG;
+  static const double stillnessThresholdG = fd.defaultStillnessThresholdG;
   static const Duration stillnessDuration = Duration(seconds: 10);
   static const int countdownSeconds = 15;
 
-  static const double _g = 9.80665;
+  /// Gyro-gate threshold (rad/s) at the impact moment. Named constant so
+  /// Bab 4 can sweep it; default 1.5 per gelombang-1 decision.
+  static const double gyroConfirmThresholdRadPerSec =
+      fd.defaultGyroConfirmThresholdRadPerSec;
+
+  /// [impactThreshold] defaults to the locked 2.5 G. Override ONLY for
+  /// Bab 4 evaluation sweeps (e.g. 2.0/2.5/3.0 G) — never in production.
+  FallGuardProvider({double impactThreshold = fd.defaultImpactThresholdG})
+      : _impactThresholdG = impactThreshold;
+
+  final double _impactThresholdG;
 
   // Watchdog tuning. 4s stale window >> the native worst-case ~200ms night
   // cadence; 8s boot grace covers Android foreground-service start latency.
@@ -46,6 +64,7 @@ class FallGuardProvider extends ChangeNotifier {
 
   StreamSubscription<SensorSample>? _nativeSub;
   StreamSubscription<AccelerometerEvent>? _accelSub; // fallback only
+  StreamSubscription<GyroscopeEvent>? _gyroSub; // fallback gyro, parallel
   Timer? _watchdog;
   Timer? _stillnessTimer;
   Timer? _countdownTimer;
@@ -60,9 +79,9 @@ class FallGuardProvider extends ChangeNotifier {
   DateTime? _startedAt;
   DateTime? _lastNativeSampleAt;
 
-  // Latest gyroscope reading (rad/s), forwarded from native. Exposed for future
-  // work only — nothing in the evaluated detection algorithm consumes it
-  // (see [enableGyroGate]).
+  // Latest gyroscope reading (rad/s), forwarded from native or the
+  // sensors_plus fallback. Consumed by the gyro gate at the impact moment
+  // (see [enableGyroGate]); also exposed for debugging/future work.
   double _gyroX = 0, _gyroY = 0, _gyroZ = 0;
   DateTime? _lastRotationRateAt;
 
@@ -79,21 +98,26 @@ class FallGuardProvider extends ChangeNotifier {
   double get gyroY => _gyroY;
   double get gyroZ => _gyroZ;
 
-  /// Latest angular velocity (rad/s), or null if none seen yet. Exposed for
-  /// future work; NOT used by the evaluated fall-detection algorithm.
+  /// Latest angular velocity (rad/s), or null if none seen yet.
   ({double x, double y, double z})? get latestRotationRate =>
       _lastRotationRateAt == null ? null : (x: _gyroX, y: _gyroY, z: _gyroZ);
 
-  /// THESIS-PROPOSAL CHANGE REQUIRED BEFORE ENABLING. The approved design
-  /// (CLAUDE.md <fallguard>) is accelerometer-only; "gyroscope" appears in no
-  /// Bab 1 (Batasan Masalah) / Bab 3 (Metodologi) text. Flipping this changes
-  /// the evaluated algorithm and is out of the current scope.
-  bool enableGyroGate = false;
+  /// Gyro gate is ACTIVE (gelombang 1): the impact branch below requires
+  /// significant rotation at the impact moment. Null gyro (no sample yet)
+  /// fails open → accel-only behaviour preserved.
+  ///
+  /// THESIS TODO (manual, non-code): naskah Bab 1 (Batasan Masalah) dan
+  /// Bab 3 (Metodologi) perlu diupdate menyebut fusi accelerometer +
+  /// gyroscope — desain yang disetujui sebelumnya accelerometer-only.
+  bool enableGyroGate = true;
 
-  /// Never reached while [enableGyroGate] is false (short-circuited by `&&`).
-  /// Returns true so that enabling the flag without a real implementation is
-  /// behaviourally identical to the flag being off.
-  bool _gyroConfirmsImpact() => true;
+  /// Angular-velocity gate at the impact moment. Delegates to the shared
+  /// pure function so app and Bab 4 harness evaluate identical math.
+  bool _gyroConfirmsImpact() {
+    if (_lastRotationRateAt == null) return true; // fail open: no gyro yet
+    return fd.gyroConfirmsImpact(_gyroX, _gyroY, _gyroZ,
+        threshold: gyroConfirmThresholdRadPerSec);
+  }
 
   /// Starts the native Foreground Service and begins consuming its sensor
   /// stream. Falls back to `sensors_plus` if the native stream never delivers.
@@ -160,6 +184,7 @@ class FallGuardProvider extends ChangeNotifier {
     if (_activeSource == _AccelSource.fallback) return;
     _activeSource = _AccelSource.fallback;
     _accelSub ??= accelerometerEventStream().listen(_onAccel);
+    _gyroSub ??= gyroscopeEventStream().listen(_onGyro);
     _resetImpact(); // don't let a half-observed window finish across a switch
     // _nativeSub stays open so gyro data still flows if the service recovers.
   }
@@ -172,6 +197,8 @@ class FallGuardProvider extends ChangeNotifier {
     _nativeSub = null;
     await _accelSub?.cancel();
     _accelSub = null;
+    await _gyroSub?.cancel();
+    _gyroSub = null;
     _stillnessTimer?.cancel();
     _countdownTimer?.cancel();
     _impactSeen = false;
@@ -184,22 +211,30 @@ class FallGuardProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// `sensors_plus` adapter (fallback path).
+  /// `sensors_plus` adapter (fallback path): accel drives detection,
+  /// gyro feeds the gate in parallel — mirroring the native stream, which
+  /// carries both sensor kinds over the EventChannel.
   void _onAccel(AccelerometerEvent e) =>
       _processAccelSample(_AccelSource.fallback, e.x, e.y, e.z);
 
-  /// Fall-detection state machine. The body is the previous `_onAccel` body
-  /// unchanged — only the [src] parameter, the source guard, and the (inert)
-  /// gyro-gate line are new. The formula and the 2.5G / 0.3G / 10s constants
-  /// are fixed by CLAUDE.md <fallguard> (thesis proposal, Bab 3); do not
-  /// change them.
+  void _onGyro(GyroscopeEvent e) {
+    _gyroX = e.x;
+    _gyroY = e.y;
+    _gyroZ = e.z;
+    _lastRotationRateAt = DateTime.now();
+    // No notifyListeners(): nothing in the UI renders gyro live.
+  }
+
+  /// Fall-detection state machine. The formula and the 2.5G / |M-1|<=0.3G /
+  /// 10s defaults are fixed by CLAUDE.md <fallguard> (thesis proposal, Bab 3);
+  /// sweep them only via the constructor parameter, never by editing.
   void _processAccelSample(_AccelSource src, double x, double y, double z) {
     if (src != _activeSource) return; // exactly one source drives detection
 
-    final magnitudeG = math.sqrt(x * x + y * y + z * z) / _g;
+    final magnitudeG = fd.accelMagnitudeG(x, y, z);
 
-    if (!_impactSeen && magnitudeG >= impactThresholdG) {
-      if (enableGyroGate && !_gyroConfirmsImpact()) return; // inert while off
+    if (!_impactSeen && magnitudeG >= _impactThresholdG) {
+      if (enableGyroGate && !_gyroConfirmsImpact()) return; // low rotation: not a fall
       _impactSeen = true;
       _suspectedAt = DateTime.now();
       _stillnessTimer?.cancel();
@@ -295,6 +330,7 @@ class FallGuardProvider extends ChangeNotifier {
     _watchdog?.cancel();
     _nativeSub?.cancel();
     _accelSub?.cancel();
+    _gyroSub?.cancel();
     _stillnessTimer?.cancel();
     _countdownTimer?.cancel();
     onCountdownExpired = null;

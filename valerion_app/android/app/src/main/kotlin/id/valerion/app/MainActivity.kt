@@ -38,7 +38,7 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "isServiceRunning" -> {
-                    result.success(FallGuardService.flutterEngine != null)
+                    result.success(FallGuardService.serviceRunning)
                 }
                 else -> result.notImplemented()
             }

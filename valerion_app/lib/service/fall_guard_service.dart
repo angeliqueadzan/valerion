@@ -6,9 +6,9 @@ enum SensorKind { accelerometer, gyroscope }
 /// One raw reading off the native `valerion/sensor_events` EventChannel.
 ///
 /// The native side (FallGuardService.kt) also puts a `magnitude` key on
-/// accelerometer events, but that recovered file is a pre-"Step-6b" snapshot
-/// where `magnitude` is an un-rooted sum of squares in m/s² (not G) — unusable.
-/// Consumers recompute magnitude from [x]/[y]/[z].
+/// accelerometer events — the resultant in G (same formula as
+/// fall_detector.dart). Consumers still recompute magnitude from [x]/[y]/[z]
+/// as the canonical source; the channel key is informational.
 class SensorSample {
   final SensorKind kind;
   final int timestampMs;
@@ -49,6 +49,12 @@ class SensorSample {
 /// - `valerion/sensor_events` EventChannel: the raw accelerometer + gyroscope
 ///   stream from the native Android Foreground Service (FallGuardService.kt).
 ///   Only emits while that service is running.
+///
+/// TODO(iOS future work): port the native side with CoreMotion
+/// (CMAccelerometer + CMGyro) and BGProcessingTask/BGAppRefresh for
+/// background delivery; reuse the threshold math from
+/// fall_detection/fall_detector.dart via a Swift port so the evaluated
+/// algorithm stays identical across platforms.
 class FallGuardService {
   static const MethodChannel _channel = MethodChannel('valerion/fall_guard');
   static const EventChannel _sensorEvents =

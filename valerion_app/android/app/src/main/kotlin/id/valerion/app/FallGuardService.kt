@@ -50,6 +50,10 @@ class FallGuardService : Service(), SensorEventListener {
         // to restart itself. Without this the service resurrects on every stop.
         private var stoppingIntentionally = false
 
+        // Live lifecycle flag, set in onCreate()/onDestroy(). Backs the
+        // `isServiceRunning` MethodChannel call in MainActivity.
+        internal var serviceRunning = false
+
         // Sampling periods in microseconds (SensorManager takes µs, not Hz).
         // Matches the FallGuard spec: 50 Hz moving, 10 Hz still, 5 Hz at night.
         private const val RATE_MOVING_US = 20_000    // 50 Hz
@@ -110,6 +114,7 @@ class FallGuardService : Service(), SensorEventListener {
 
     override fun onCreate() {
         super.onCreate()
+        serviceRunning = true
 
         createNotificationChannel()
 
@@ -234,16 +239,24 @@ class FallGuardService : Service(), SensorEventListener {
                 data["x"] = event.values[0]
                 data["y"] = event.values[1]
                 data["z"] = event.values[2]
-                val magnitude = event.values[0] * event.values[0] +
-                        event.values[1] * event.values[1] +
-                        event.values[2] * event.values[2]
-                data["magnitude"] = magnitude
+                // Resultant in G — same formula as the Dart side
+                // (fall_detection/fall_detector.dart :: accelMagnitudeG):
+                // M = sqrt(ax^2+ay^2+az^2) / 9.80665. Consumers may use
+                // this key directly; Dart also recomputes from x/y/z.
+                val magnitudeG = kotlin.math.sqrt(
+                    (event.values[0] * event.values[0] +
+                            event.values[1] * event.values[1] +
+                            event.values[2] * event.values[2]).toDouble()
+                ) / 9.80665
+                data["magnitude"] = magnitudeG
 
-                // Adaptive sampling based on movement and time of day
+                // Adaptive sampling based on movement and time of day.
+                // Still = near 1 G (device at rest under gravity), mirroring
+                // the Dart stillness floor |M-1| <= 0.3 G.
                 val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
                 val newRate = when {
                     hour >= 22 || hour < 6 -> RATE_NIGHT_US
-                    magnitude < 0.09 -> RATE_STILL_US
+                    kotlin.math.abs(magnitudeG - 1.0) <= 0.3 -> RATE_STILL_US
                     else -> RATE_MOVING_US
                 }
                 if (newRate != samplingRate) {
@@ -267,6 +280,7 @@ class FallGuardService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        serviceRunning = false
         sensorManager.unregisterListener(this)
         locationClient.removeLocationUpdates(locationCallback)
         httpExecutor.shutdown()
