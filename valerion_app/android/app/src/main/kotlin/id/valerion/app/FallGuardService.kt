@@ -58,6 +58,11 @@ class FallGuardService : Service(), SensorEventListener {
         // `isServiceRunning` MethodChannel call in MainActivity.
         internal var serviceRunning = false
 
+        // Last time a location post was rejected as unauthorized (401/403).
+        // Posts back off for 1 h afterwards instead of spamming a dead token;
+        // the next app-open startService() hands down a fresh JWT.
+        private var lastAuthFailureAt = 0L
+
         // Sampling periods in microseconds (SensorManager takes µs, not Hz).
         // Matches the FallGuard spec: 50 Hz moving, 10 Hz still, 5 Hz at night.
         private const val RATE_MOVING_US = 20_000    // 50 Hz
@@ -233,6 +238,9 @@ class FallGuardService : Service(), SensorEventListener {
         }
         val t = token ?: return
         val b = baseUrl ?: return
+        // Back off after an auth rejection instead of spamming a dead token;
+        // the next app-open startService() hands down a fresh JWT.
+        if (System.currentTimeMillis() - lastAuthFailureAt < 3_600_000L) return
 
         httpExecutor.execute {
             var connection: HttpURLConnection? = null
@@ -249,7 +257,10 @@ class FallGuardService : Service(), SensorEventListener {
                     writer.write("{\"latitude\":$latitude,\"longitude\":$longitude}")
                     writer.flush()
                 }
-                connection.responseCode
+                val code = connection.responseCode
+                if (code == 401 || code == 403) {
+                    lastAuthFailureAt = System.currentTimeMillis()
+                }
             } catch (e: Exception) {
                 // Location updates are best-effort: a failed post must never
                 // crash or stop the fall-detection service.

@@ -53,6 +53,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final emergency = context.read<EmergencyProvider>();
       await emergency.startBatteryMonitoring();
+      await emergency.loadPendingSos();
 
       await _refreshPermissionBanner();
       final token = context.read<AuthProvider>().token ?? '';
@@ -74,7 +75,10 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   /// clears itself without requiring an app restart.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshPermissionBanner();
+    if (state == AppLifecycleState.resumed) {
+      _refreshPermissionBanner();
+      context.read<EmergencyProvider>().loadPendingSos();
+    }
   }
 
   Future<void> _refreshPermissionBanner() async {
@@ -195,6 +199,73 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
             },
             child: const Text('PENGATURAN'),
           ),
+          TextButton(
+            onPressed: () async {
+              final granted = await requestIgnoreBatteryOptimizations();
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(granted
+                      ? 'Valerion dikecualikan dari optimasi baterai.'
+                      : 'Belum dikecualikan — ulangi via Pengaturan bila service sering mati.'),
+                ),
+              );
+            },
+            child: const Text('BATERAI'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Banner for SOS payloads that never reached the server (offline at press
+  /// time). Sending stays a deliberate HW tap — never automatic.
+  Widget _pendingSosBanner() {
+    final pending =
+        context.watch<EmergencyProvider>().pendingSos.length;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.red.shade50,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: ValerionTheme.coralRed),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.cloud_off, color: ValerionTheme.coralRed, size: 32),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              '$pending SOS belum terkirim (offline). Kirim ulang sekarang?',
+              style:
+                  const TextStyle(fontSize: 14, color: ValerionTheme.darkText),
+            ),
+          ),
+          TextButton(
+            onPressed: () async {
+              final drained = await context
+                  .read<EmergencyProvider>()
+                  .flushPendingSos();
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(drained
+                      ? 'SOS tertunda terkirim ke Guardian.'
+                      : 'Masih gagal — periksa koneksi lalu coba lagi.'),
+                  backgroundColor: drained
+                      ? ValerionTheme.coralRed
+                      : Colors.orange.shade800,
+                ),
+              );
+            },
+            child: const Text('KIRIM'),
+          ),
+          TextButton(
+            onPressed: () =>
+                context.read<EmergencyProvider>().clearPendingSos(),
+            child: const Text('HAPUS'),
+          ),
         ],
       ),
     );
@@ -238,6 +309,8 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
           child: Column(
             children: [
               if (_permBanner) _permissionBanner(),
+              if (context.watch<EmergencyProvider>().hasPendingSos)
+                _pendingSosBanner(),
               const SizedBox(height: 8),
               const Text(
                 'Tekan tombol besar jika Anda butuh bantuan darurat',

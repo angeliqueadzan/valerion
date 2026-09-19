@@ -62,3 +62,14 @@ Future<FallGuardPermissionStatus> requestFallGuardPermissions() async {
   await Permission.microphone.request();
   return checkFallGuardPermissions();
 }
+
+/// Asks the system to exempt Valerion from battery optimizations so One UI /
+/// OEM task managers stop killing the FallGuard foreground service. Returns
+/// true if the exemption is granted. Safe to call anytime; on platforms
+/// without the concept the request resolves immediately.
+Future<bool> requestIgnoreBatteryOptimizations() async {
+  final status = await Permission.ignoreBatteryOptimizations.status;
+  if (status.isGranted) return true;
+  final next = await Permission.ignoreBatteryOptimizations.request();
+  return next.isGranted;
+}
