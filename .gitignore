@@ -20,6 +20,10 @@ backend/vendor/
 backend/tmp/
 backend/*.exe
 
+# Gradle artifacts inside tracked third_party fork
+third_party/speech_to_text/android/.gradle/
+third_party/speech_to_text/android/gradle/.gradle/
+
 # AI agent files — excluded to avoid revealing AI-assisted workflow
 AGENTS.md
 CLAUDE.md
@@ -42,9 +46,7 @@ docs/
 Thumbs.db
 
 # Recovery artifacts & UI reference (not part of real codebase)
-valerion_recovered/
-recovered version 2/
-hasil ui dr v0/
+Archive/
 
 # AI agent/skill definitions
 AGENT/
