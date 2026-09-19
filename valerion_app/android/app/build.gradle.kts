@@ -10,8 +10,9 @@ plugins {
 
 android {
     namespace = "id.valerion.app"
-    compileSdk = 34
-    ndkVersion = flutter.ndkVersion
+    // Android 16 (API 36) target; minSdk 26 tetap (Blok B).
+    compileSdk = 36
+    ndkVersion = "30.0.16248370"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -26,7 +27,7 @@ android {
         applicationId = "id.valerion.app"
         // Android API 26+ only (AGENTS.md <architecture>).
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         multiDexEnabled = true
