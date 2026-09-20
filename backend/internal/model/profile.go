@@ -37,7 +37,10 @@ type CreateGuardianProfileRequest struct {
 
 // UpdateHeartWarriorProfileRequest is the Guardian-filled health data form
 // shown immediately after pairing (see AGENTS.md <pairing> step 6).
+// FullName carries the HW's real name and replaces the phone-number
+// placeholder written at role-select time.
 type UpdateHeartWarriorProfileRequest struct {
+	FullName         *string `json:"full_name"`
 	Age              *int    `json:"age" binding:"omitempty,min=1,max=130"`
 	PrimaryDiagnosis *string `json:"primary_diagnosis"`
 	HomeAddress      *string `json:"home_address"`

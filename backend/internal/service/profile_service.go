@@ -97,22 +97,40 @@ func (s *ProfileService) GetHeartWarriorProfile(ctx context.Context, hwUserID st
 	return p, nil
 }
 
-// UpdateHeartWarriorProfile applies the Guardian-filled health data form to the
-// Guardian's linked HW (AGENTS.md <pairing> step 6).
-func (s *ProfileService) UpdateHeartWarriorProfile(ctx context.Context, guardianUserID string, req *model.UpdateHeartWarriorProfileRequest) (*model.HeartWarriorProfile, error) {
-	hwID, err := linkedHeartWarriorProfileID(ctx, s.pool, guardianUserID)
+// UpdateHeartWarriorProfile applies the Guardian-filled health data form to
+// one of the Guardian's linked HWs (AGENTS.md <pairing> step 6).
+// heartWarriorID must be one of this Guardian's own linked HWs (a Guardian
+// may have up to MaxHeartWarriorsPerGuardian of them) — ownership is checked
+// before any write happens.
+func (s *ProfileService) UpdateHeartWarriorProfile(ctx context.Context, guardianUserID, heartWarriorID string, req *model.UpdateHeartWarriorProfileRequest) (*model.HeartWarriorProfile, error) {
+	if heartWarriorID == "" {
+		return nil, errors.New("heart_warrior_id wajib diisi")
+	}
+	linked, err := isHeartWarriorLinkedToGuardian(ctx, s.pool, guardianUserID, heartWarriorID)
 	if err != nil {
 		return nil, err
+	}
+	if !linked {
+		return nil, ErrNotLinkedToGuardian
+	}
+	hwID := heartWarriorID
+
+	// Empty string means "not provided" — COALESCE keeps the stored name
+	// (the phone placeholder until the Guardian fills the real one).
+	var fullName *string
+	if req.FullName != nil && *req.FullName != "" {
+		fullName = req.FullName
 	}
 
 	p, err := scanHWProfile(s.pool.QueryRow(ctx, `
 		UPDATE heart_warrior_profiles
-		SET age               = COALESCE($1, age),
-		    primary_diagnosis = COALESCE($2, primary_diagnosis),
-		    home_address      = COALESCE($3, home_address)
-		WHERE id = $4
+		SET full_name         = COALESCE($1, full_name),
+		    age               = COALESCE($2, age),
+		    primary_diagnosis = COALESCE($3, primary_diagnosis),
+		    home_address      = COALESCE($4, home_address)
+		WHERE id = $5
 		RETURNING `+hwProfileColumns,
-		req.Age, req.PrimaryDiagnosis, req.HomeAddress, hwID))
+		fullName, req.Age, req.PrimaryDiagnosis, req.HomeAddress, hwID))
 	if err != nil {
 		return nil, fmt.Errorf("update heart warrior profile: %w", err)
 	}

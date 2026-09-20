@@ -40,10 +40,11 @@ func NewAuthService(pool *pgxpool.Pool, firebaseAuth *auth.Client, jwtSecret str
 // RegisterOrLogin verifies the caller's Firebase identity, upserts the users
 // row keyed by phone number, and returns a backend session JWT.
 //
-// FLAG FOR OWNER (v1 audit 9.1): when the Firebase Admin SDK is not configured
-// the client-supplied phone_number / firebase_uid are trusted without
-// verification. This is the documented dev-mode behaviour of the lost file;
-// changing it to fail closed is a separate policy decision.
+// When the Firebase Admin SDK is not configured (s.firebaseAuth == nil), the
+// client-supplied phone_number / firebase_uid are trusted without
+// verification. main.go refuses to boot into this state unless
+// AUTH_DEV_BYPASS=true was explicitly set, so reaching this branch means dev
+// bypass was a deliberate choice, not a missing env var in production.
 func (s *AuthService) RegisterOrLogin(ctx context.Context, req *model.RegisterOrLoginRequest) (*model.AuthResponse, error) {
 	phone := req.PhoneNumber
 	firebaseUID := req.FirebaseUID
@@ -88,6 +89,12 @@ func (s *AuthService) RegisterOrLogin(ctx context.Context, req *model.RegisterOr
 
 // SelectRole sets the account role and re-issues the session JWT so the new
 // role is reflected in the token claims the middleware reads.
+//
+// It also ensures the role's profile row exists (placeholder name = phone
+// number, overwritten by the real name forms later). Without this, a fresh
+// HW can never reach GET /pairing/my-code and a fresh Guardian can never
+// POST /pairing/link — both fail on the missing row, deadlocking onboarding
+// for whichever side opens the app first.
 func (s *AuthService) SelectRole(ctx context.Context, userID, role string) (*model.AuthResponse, error) {
 	var u model.User
 	err := s.pool.QueryRow(ctx, `
@@ -100,6 +107,23 @@ func (s *AuthService) SelectRole(ctx context.Context, userID, role string) (*mod
 	}
 	if err != nil {
 		return nil, fmt.Errorf("update role: %w", err)
+	}
+
+	switch role {
+	case model.RoleHeartWarrior:
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO heart_warrior_profiles (user_id, full_name)
+			VALUES ($1, $2)
+			ON CONFLICT (user_id) DO NOTHING`, u.ID, u.PhoneNumber); err != nil {
+			return nil, fmt.Errorf("ensure heart warrior profile: %w", err)
+		}
+	case model.RoleGuardian:
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO guardian_profiles (user_id, full_name)
+			VALUES ($1, $2)
+			ON CONFLICT (user_id) DO NOTHING`, u.ID, u.PhoneNumber); err != nil {
+			return nil, fmt.Errorf("ensure guardian profile: %w", err)
+		}
 	}
 
 	token, err := s.issueToken(&u)

@@ -46,7 +46,12 @@ class _PairingCodeScreenState extends State<PairingCodeScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'Gagal memuat kode pairing. Coba lagi.';
+        // Surface the backend message (e.g. "already paired") instead of a
+        // generic string — pairing failures are onboarding-deadly and the
+        // distinction matters for the next step.
+        _error = e is ApiException
+            ? 'Gagal memuat kode pairing: ${e.message}'
+            : 'Gagal memuat kode pairing. Coba lagi.';
         _loading = false;
       });
     }
