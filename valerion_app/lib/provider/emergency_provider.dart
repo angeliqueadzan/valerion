@@ -103,7 +103,13 @@ class EmergencyProvider extends ChangeNotifier {
   /// [source] must be one of `sos_manual`, `sos_auto_voice`, `fall_detected`
   /// (see backend SOSRequest). A fall-sourced SOS is what makes the backend
   /// write the `fall_events` row, so never default it away at call sites.
-  Future<bool> triggerSOS(double lat, double lng,
+  ///
+  /// [lat]/[lng] are nullable: when the caller has no GPS fix, pass null —
+  /// the backend now accepts a GPS-less SOS rather than storing a (0,0)
+  /// placeholder that would misrepresent the patient's position (see
+  /// reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md, item B3).
+  /// Never substitute 0.0 here for "no fix".
+  Future<bool> triggerSOS(double? lat, double? lng,
       {double? accuracy, String source = 'sos_manual'}) async {
     _loading = true;
     _error = null;
@@ -148,9 +154,18 @@ class EmergencyProvider extends ChangeNotifier {
   }
 
   Future<void> _enqueuePendingSos(Map<String, dynamic> payload) async {
+    // Dedupe first: a retry of the same failed send (same lat/lng/source)
+    // replaces its earlier queued copy instead of piling up as a second
+    // entry. Without this, FIFO-evicting below on >5 could drop a
+    // genuinely distinct emergency instead of the actual duplicate (F5,
+    // reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md).
+    _pendingSos.removeWhere((p) =>
+        p['latitude'] == payload['latitude'] &&
+        p['longitude'] == payload['longitude'] &&
+        p['source'] == payload['source']);
     _pendingSos.add(payload);
-    // Cap the queue: beyond 5 unsent SOS the oldest are almost certainly
-    // stale duplicates of the same emergency — keep the newest.
+    // Cap the queue: beyond 5 unsent SOS *after* dedupe, the oldest are
+    // dropped to keep the most recent distinct emergencies.
     while (_pendingSos.length > 5) {
       _pendingSos.removeAt(0);
     }
@@ -182,28 +197,43 @@ class EmergencyProvider extends ChangeNotifier {
     }
   }
 
+  bool _flushingPendingSos = false;
+  bool get flushingPendingSos => _flushingPendingSos;
+
   /// Attempts to send every queued SOS. Drops successes, keeps failures.
   /// Returns true only when the queue is fully drained.
+  ///
+  /// Guarded against re-entrancy: without [_flushingPendingSos], a
+  /// double-tap on the "KIRIM" button could run two overlapping flushes
+  /// over the same (not-yet-cleared) _pendingSos list, double-posting the
+  /// same queued SOS (F4, reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md).
   Future<bool> flushPendingSos() async {
-    final remaining = <Map<String, dynamic>>[];
-    for (final payload in _pendingSos) {
-      try {
-        await _api.post('/emergency/sos', {
-          'latitude': payload['latitude'],
-          'longitude': payload['longitude'],
-          'accuracy_meters': payload['accuracy_meters'],
-          'battery_level': payload['battery_level'] ?? 0,
-          'patient_name': payload['patient_name'] ?? '',
-          'source': payload['source'] ?? 'sos_manual',
-        });
-      } catch (_) {
-        remaining.add(payload);
-      }
-    }
-    _pendingSos = remaining;
-    await _persistPendingSos();
+    if (_flushingPendingSos) return false;
+    _flushingPendingSos = true;
     notifyListeners();
-    return remaining.isEmpty;
+    try {
+      final remaining = <Map<String, dynamic>>[];
+      for (final payload in _pendingSos) {
+        try {
+          await _api.post('/emergency/sos', {
+            'latitude': payload['latitude'],
+            'longitude': payload['longitude'],
+            'accuracy_meters': payload['accuracy_meters'],
+            'battery_level': payload['battery_level'] ?? 0,
+            'patient_name': payload['patient_name'] ?? '',
+            'source': payload['source'] ?? 'sos_manual',
+          });
+        } catch (_) {
+          remaining.add(payload);
+        }
+      }
+      _pendingSos = remaining;
+      await _persistPendingSos();
+      return remaining.isEmpty;
+    } finally {
+      _flushingPendingSos = false;
+      notifyListeners();
+    }
   }
 
   /// Discards the queue (HW explicitly cancels). Logged nowhere — a
@@ -214,13 +244,18 @@ class EmergencyProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> triggerYellowAlert(double lat, double lng, {
+  /// [lat]/[lng] nullable — same "never substitute 0.0 for no fix" rule as
+  /// [triggerSOS]. Returns whether it actually reached the backend — the
+  /// caller (HW confirmation flow) must be able to tell the HW it failed,
+  /// same reasoning as [triggerSOS]'s own doc comment.
+  Future<bool> triggerYellowAlert(double? lat, double? lng, {
     String triggerSource = 'button',
     String? symptoms,
   }) async {
     _loading = true;
     notifyListeners();
 
+    var delivered = true;
     try {
       await _api.post('/emergency/yellow-alert', {
         'latitude': lat,
@@ -230,10 +265,12 @@ class EmergencyProvider extends ChangeNotifier {
       });
     } catch (e) {
       _error = e.toString();
+      delivered = false;
     }
 
     _loading = false;
     notifyListeners();
+    return delivered;
   }
 
   /// heartWarriorId is required for a Guardian caller (a Guardian may have

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FR-17 home-screen SOS widget. One tappable region, no secondary controls —
+  deliberately minimal so it stays usable for a user losing fine motor
+  control (the scenario FR-17 names explicitly). RemoteViews only supports a
+  limited view set (no custom widgets, no Flutter), hence plain TextView.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#E5484D"
+    android:gravity="center">
+
+    <TextView
+        android:id="@+id/sos_widget_button"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:text="SOS\nDARURAT"
+        android:textColor="#FFFFFF"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:clickable="true"
+        android:focusable="true" />
+</LinearLayout>

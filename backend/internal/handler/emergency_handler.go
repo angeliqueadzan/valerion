@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -51,21 +52,33 @@ func (h *EmergencyHandler) TriggerYellowAlert(c *gin.Context) {
 	c.JSON(http.StatusCreated, alert)
 }
 
+// GetAlerts backs GET /emergency/alerts. For a Guardian caller,
+// heart_warrior_id is required as a query param — a Guardian may have more
+// than one linked HW.
 func (h *EmergencyHandler) GetAlerts(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	role, _ := c.Get("role")
+	heartWarriorID := c.Query("heart_warrior_id")
 
-	alerts, err := h.emergencyService.GetAlerts(c.Request.Context(), userID.(string), role.(string))
+	alerts, err := h.emergencyService.GetAlerts(c.Request.Context(), userID.(string), role.(string), heartWarriorID)
 	if err != nil {
+		if errors.Is(err, service.ErrNotLinkedToGuardian) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": alerts})
 }
 
+// UpdateAlertStatus backs PUT /emergency/alerts/:id/status. For a Guardian
+// caller, heart_warrior_id is required as a query param — a Guardian may
+// have more than one linked HW.
 func (h *EmergencyHandler) UpdateAlertStatus(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	role, _ := c.Get("role")
+	heartWarriorID := c.Query("heart_warrior_id")
 	alertID := c.Param("id")
 
 	var req model.UpdateAlertStatusRequest
@@ -74,7 +87,11 @@ func (h *EmergencyHandler) UpdateAlertStatus(c *gin.Context) {
 		return
 	}
 
-	if err := h.emergencyService.UpdateAlertStatus(c.Request.Context(), userID.(string), role.(string), alertID, req.Status); err != nil {
+	if err := h.emergencyService.UpdateAlertStatus(c.Request.Context(), userID.(string), role.(string), heartWarriorID, alertID, req.Status); err != nil {
+		if errors.Is(err, service.ErrNotLinkedToGuardian) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -95,4 +112,39 @@ func (h *EmergencyHandler) RegisterFCMToken(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "registered"})
+}
+
+// RecordFallCancellation backs POST /emergency/fall-cancelled. The Flutter
+// FallGuard provider calls this (best-effort) when HW dismisses a fall
+// countdown — it turns the previously silent client call into stored
+// ground-truth rows for Bab 4 evaluation.
+func (h *EmergencyHandler) RecordFallCancellation(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+
+	var req model.FallCancellationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	cancellation, err := h.emergencyService.RecordFallCancellation(c.Request.Context(), userID.(string), req.DetectedAt)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, cancellation)
+}
+
+// GetFallCancellations backs GET /emergency/fall-cancelled — the HW's own
+// dismissed-detection log for Bab 4 analysis. Internal data, not part of
+// the Guardian activity feed.
+func (h *EmergencyHandler) GetFallCancellations(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+
+	cancellations, err := h.emergencyService.GetFallCancellations(c.Request.Context(), userID.(string))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": cancellations})
 }

@@ -6,12 +6,16 @@
 package main
 
 import (
+	"context"
 	"encoding/csv"
+	"flag"
 	"fmt"
 	"os"
 	"sort"
+	"time"
 
 	"github.com/angelique/valerion-backend/internal/classifier/baseline"
+	"github.com/angelique/valerion-backend/internal/service"
 )
 
 var intentClasses = []string{
@@ -23,21 +27,94 @@ var intentClasses = []string{
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: eval <path-to-test-phrases.csv>")
+	useLLM := flag.Bool("llm", false, "classify with the OpenRouter LLM instead of the baseline (needs OPENROUTER_API_KEY)")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: eval [--llm] <path-to-test-phrases.csv>")
 		fmt.Fprintln(os.Stderr, "CSV columns: transcript,ground_truth")
+		fmt.Fprintln(os.Stderr, "Without --llm the baseline keyword classifier runs (offline, free).")
+		fmt.Fprintln(os.Stderr, "With --llm each row calls OpenRouter once (needs OPENROUTER_API_KEY env; costs apply).")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	if flag.NArg() < 1 {
+		flag.Usage()
 		os.Exit(1)
 	}
 
-	inputs, err := loadCSV(os.Args[1])
+	inputs, err := loadCSV(flag.Arg(0))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to load CSV: %v\n", err)
 		os.Exit(1)
 	}
 
-	results := baseline.ClassifyBatch(inputs)
+	var results []baseline.EvalResult
+	if *useLLM {
+		results = classifyLLM(inputs)
+	} else {
+		results = baseline.ClassifyBatch(inputs)
+	}
 	printConfusionMatrix(results)
 	printMetrics(results)
+}
+
+// classifyLLM runs the same rows through the production LLM classifier so
+// Bab 4 can compare it apple-to-apple against the baseline matrix above.
+// One API call per row — watch cost/latency on large CSVs.
+//
+// Pacing: ~1.2 s sleep after every row (not before the first) keeps the run
+// under OpenRouter's per-minute rate limit; a row that still fails is
+// retried up to 2x with a 5 s backoff before being recorded as failed.
+// Harness-only behaviour — classification logic, prompt, and determinism
+// constants in openrouter_llm_service.go are untouched.
+func classifyLLM(inputs []baseline.EvalInput) []baseline.EvalResult {
+	key := os.Getenv("OPENROUTER_API_KEY")
+	if key == "" {
+		fmt.Fprintln(os.Stderr, "OPENROUTER_API_KEY is not set")
+		os.Exit(1)
+	}
+	llm := service.NewOpenRouterLLMService(key, os.Getenv("OPENROUTER_BASE_URL"), os.Getenv("OPENROUTER_MODEL"))
+	// Generous overall deadline: 100 rows x (~1.2 s pacing + API latency +
+	// possible 2x5 s retries) comfortably fits in 15 minutes.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+
+	const (
+		rowPacing     = 1200 * time.Millisecond
+		maxRetries    = 2
+		retryBackoff  = 5 * time.Second
+		failedPredict = "ERROR"
+	)
+
+	results := make([]baseline.EvalResult, 0, len(inputs))
+	for i, in := range inputs {
+		predicted := failedPredict
+		var lastErr error
+		for attempt := 0; attempt <= maxRetries; attempt++ {
+			if attempt > 0 {
+				time.Sleep(retryBackoff)
+			}
+			res, err := llm.ClassifyIntent(ctx, in.Transcript, nil)
+			if err == nil {
+				predicted = res.Intent
+				lastErr = nil
+				break
+			}
+			lastErr = err
+		}
+		if lastErr != nil {
+			fmt.Fprintf(os.Stderr, "row %q: %v (after %d attempts)\n", in.Transcript, lastErr, maxRetries+1)
+		}
+		results = append(results, baseline.EvalResult{
+			Transcript:  in.Transcript,
+			GroundTruth: in.GroundTruth,
+			Predicted:   predicted,
+			Correct:     predicted == in.GroundTruth,
+		})
+		if i < len(inputs)-1 {
+			time.Sleep(rowPacing)
+		}
+	}
+	return results
 }
 
 func loadCSV(path string) ([]baseline.EvalInput, error) {

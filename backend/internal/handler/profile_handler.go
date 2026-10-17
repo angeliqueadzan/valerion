@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -63,13 +64,29 @@ func (h *ProfileHandler) GetProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, profile)
 }
 
-// GetHeartWarriorProfile backs GET /heart-warrior/profile for the HW's own
-// record (RoleMiddleware heart_warrior).
+// GetHeartWarriorProfile backs GET /heart-warrior/profile. A HW caller gets
+// their own record. A Guardian caller must pass heart_warrior_id (a
+// Guardian may have more than one linked HW) and gets that HW's record,
+// ownership-checked — this is what the Guardian app's "Edit Data Kesehatan"
+// pre-fill reads from.
 func (h *ProfileHandler) GetHeartWarriorProfile(c *gin.Context) {
 	userID, _ := c.Get("user_id")
+	role, _ := c.Get("role")
 
-	profile, err := h.profileService.GetHeartWarriorProfile(c.Request.Context(), userID.(string))
+	var profile *model.HeartWarriorProfile
+	var err error
+	if role.(string) == model.RoleGuardian {
+		heartWarriorID := c.Query("heart_warrior_id")
+		profile, err = h.profileService.GetHeartWarriorProfileForGuardian(
+			c.Request.Context(), userID.(string), heartWarriorID)
+	} else {
+		profile, err = h.profileService.GetHeartWarriorProfile(c.Request.Context(), userID.(string))
+	}
 	if err != nil {
+		if errors.Is(err, service.ErrNotLinkedToGuardian) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
@@ -77,9 +94,12 @@ func (h *ProfileHandler) GetHeartWarriorProfile(c *gin.Context) {
 }
 
 // UpdateHeartWarriorProfile backs PUT /heart-warrior/profile for the Guardian
-// editing their linked HW's health form (RoleMiddleware guardian).
+// editing one of their linked HW's health forms (RoleMiddleware guardian).
+// heart_warrior_id is required as a query param — a Guardian may have more
+// than one linked HW.
 func (h *ProfileHandler) UpdateHeartWarriorProfile(c *gin.Context) {
 	userID, _ := c.Get("user_id")
+	heartWarriorID := c.Query("heart_warrior_id")
 
 	var req model.UpdateHeartWarriorProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -87,8 +107,12 @@ func (h *ProfileHandler) UpdateHeartWarriorProfile(c *gin.Context) {
 		return
 	}
 
-	profile, err := h.profileService.UpdateHeartWarriorProfile(c.Request.Context(), userID.(string), &req)
+	profile, err := h.profileService.UpdateHeartWarriorProfile(c.Request.Context(), userID.(string), heartWarriorID, &req)
 	if err != nil {
+		if errors.Is(err, service.ErrNotLinkedToGuardian) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

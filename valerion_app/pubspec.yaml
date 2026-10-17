@@ -30,10 +30,14 @@ dependencies:
   # Location & maps
   geolocator: ^11.0.0
   google_maps_flutter: ^2.6.1
+  # Buka Google Maps eksternal (mode direction) dari dashboard Guardian.
+  # Stdlib Flutter tidak bisa membuka app eksternal, jadi perlu launcher resmi.
+  url_launcher: ^6.3.1
 
   # Permissions & sensors
   permission_handler: ^11.3.1
   speech_to_text: ^6.6.2
+  flutter_tts: ^4.0.2
   battery_plus: ^6.0.1
   connectivity_plus: ^6.0.3
   sensors_plus: ^5.0.1

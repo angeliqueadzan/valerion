@@ -17,6 +17,20 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
+                "persistCredentials" -> {
+                    // Called on every login/token refresh (auth_provider.dart),
+                    // independent of FallGuard's own start/stop lifecycle — the
+                    // SOS Widget/lock-screen action (FR-17, SosBroadcastReceiver)
+                    // must be able to authenticate even if startService below
+                    // never ran or failed (missing permission, plugin
+                    // exception). "startService" below still persists too;
+                    // this is the more direct, FallGuard-independent path.
+                    persistCredentials(
+                        call.argument<String>("authToken"),
+                        call.argument<String>("baseUrl")
+                    )
+                    result.success(true)
+                }
                 "startService" -> {
                     // Dart hands down the JWT + API base URL so the service can
                     // post location updates while the app is backgrounded.
@@ -24,18 +38,16 @@ class MainActivity : FlutterActivity() {
                     val baseUrl = call.argument<String>("baseUrl")
                     FallGuardService.authToken = token
                     FallGuardService.apiBaseUrl = baseUrl
+                    persistCredentials(token, baseUrl)
 
-                    // Persist for START_STICKY restarts: after process death
-                    // the service restarts without this call, and reads the
-                    // credentials back from the encrypted store instead.
-                    try {
-                        FallGuardService.credentialPrefs(this).edit()
-                            .putString("auth_token", token)
-                            .putString("api_base_url", baseUrl)
-                            .apply()
-                    } catch (e: Exception) {
-                        // Best-effort: in-memory vars above still work until
-                        // the next process death.
+                    // No valid foreground type without location permission:
+                    // report false so Dart falls back to sensors_plus instead
+                    // of starting a service that would crash in startForeground.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        FallGuardService.foregroundTypeMask(this) == null
+                    ) {
+                        result.success(false)
+                        return@setMethodCallHandler
                     }
 
                     val intent = Intent(this, FallGuardService::class.java)
@@ -69,7 +81,25 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        FallGuardService.flutterEngine = null
+        FallGuardService.detachEngine()
         super.onDestroy()
+    }
+
+    /// Persist for START_STICKY restarts and for the SOS Widget/lock-screen
+    /// action: after process death the FallGuard service restarts without a
+    /// fresh startService() call, and the widget's BroadcastReceiver never
+    /// goes through Dart at all — both read these credentials back from the
+    /// encrypted store instead.
+    private fun persistCredentials(token: String?, baseUrl: String?) {
+        try {
+            FallGuardService.credentialPrefs(this).edit()
+                .putString("auth_token", token)
+                .putString("api_base_url", baseUrl)
+                .apply()
+        } catch (e: Exception) {
+            // Best-effort: in-memory vars (set separately by callers that
+            // have them, e.g. FallGuardService.authToken) still work until
+            // the next process death.
+        }
     }
 }

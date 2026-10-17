@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config/api_config.dart';
 import '../model/user.dart';
 import '../service/api_service.dart';
+import '../service/fall_guard_service.dart';
 
 /// Holds the authenticated session: the backend JWT + the [User] record.
 ///
@@ -16,10 +19,23 @@ class AuthProvider extends ChangeNotifier {
   static const _kUser = 'valerion.auth.user';
 
   final ApiService _api = ApiService();
+  final FallGuardService _nativeBridge = FallGuardService();
 
   User? _user;
   String? _token;
   bool _bootstrapped = false;
+
+  /// Bound once at app startup (see main.dart) to [FallGuardProvider.stop].
+  /// Kept as a plain callback rather than a direct FallGuardProvider
+  /// reference so this provider doesn't need to know that type exists.
+  Future<void> Function()? _stopFallGuard;
+
+  /// Wires the FallGuard shutdown hook so [logout] can stop the native
+  /// foreground service (and its location posts) instead of leaving it
+  /// running with a token that's about to be cleared.
+  void bindFallGuardStop(Future<void> Function() stopper) {
+    _stopFallGuard = stopper;
+  }
 
   User? get user => _user;
   String? get token => _token;
@@ -40,6 +56,14 @@ class AuthProvider extends ChangeNotifier {
       }
     }
     ApiService.authToken = _token;
+    if (_token != null && _token!.isNotEmpty) {
+      // Native store (credentialPrefs) also survives app restarts, but a
+      // fresh install/data-clear plus a restored shared_preferences backup
+      // could leave it empty while this does not — keep both in sync on
+      // every cold start, not just at login (FR-17 SOS Widget).
+      unawaited(_nativeBridge.persistCredentials(
+          authToken: _token!, baseUrl: ApiConfig.origin));
+    }
     _bootstrapped = true;
     notifyListeners();
   }
@@ -73,6 +97,14 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    // Stop FallGuard (native foreground service + location posts) before the
+    // token it was started with goes away, so no post can fire afterwards
+    // authenticated with a token this provider is about to discard.
+    try {
+      await _stopFallGuard?.call();
+    } catch (_) {
+      // Best-effort: a stop failure must not block clearing the session.
+    }
     _user = null;
     _token = null;
     ApiService.authToken = null;
@@ -87,6 +119,8 @@ class AuthProvider extends ChangeNotifier {
     if (token != null && token.isNotEmpty) {
       _token = token;
       ApiService.authToken = token;
+      unawaited(_nativeBridge.persistCredentials(
+          authToken: token, baseUrl: ApiConfig.origin));
     }
     if (resp['user'] is Map<String, dynamic>) {
       _user = User.fromJson(resp['user'] as Map<String, dynamic>);

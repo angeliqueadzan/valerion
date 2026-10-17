@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -21,6 +22,12 @@ class ApiException implements Exception {
 /// session token is held statically and shared across every instance. It is
 /// set by AuthProvider after login and cleared on logout.
 class ApiService {
+  // No timeout on dart:http is indefinite — over a flaky link (e.g. `adb
+  // reverse` dropping a stale keep-alive connection) a call can hang forever
+  // instead of failing, which on the DARURAT path means the HW never learns
+  // SOS failed. Every call gets an explicit ceiling instead.
+  static const Duration _timeout = Duration(seconds: 15);
+
   static String? _authToken;
 
   static set authToken(String? token) => _authToken = token;
@@ -38,11 +45,13 @@ class ApiService {
       };
 
   Future<Map<String, dynamic>> get(String path) => _send('GET', path);
-  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) =>
+  Future<Map<String, dynamic>> post(String path,
+          [Map<String, dynamic>? body]) =>
       _send('POST', path, body);
   Future<Map<String, dynamic>> put(String path, [Map<String, dynamic>? body]) =>
       _send('PUT', path, body);
-  Future<Map<String, dynamic>> patch(String path, [Map<String, dynamic>? body]) =>
+  Future<Map<String, dynamic>> patch(String path,
+          [Map<String, dynamic>? body]) =>
       _send('PATCH', path, body);
   Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
 
@@ -53,27 +62,19 @@ class ApiService {
 
     http.Response resp;
     try {
-      switch (method) {
-        case 'GET':
-          resp = await _client.get(uri, headers: _headers);
-          break;
-        case 'POST':
-          resp = await _client.post(uri, headers: _headers, body: payload);
-          break;
-        case 'PUT':
-          resp = await _client.put(uri, headers: _headers, body: payload);
-          break;
-        case 'PATCH':
-          resp = await _client.patch(uri, headers: _headers, body: payload);
-          break;
-        case 'DELETE':
-          resp = await _client.delete(uri, headers: _headers);
-          break;
-        default:
-          throw ApiException(0, 'unsupported method $method');
-      }
+      final call = switch (method) {
+        'GET' => _client.get(uri, headers: _headers),
+        'POST' => _client.post(uri, headers: _headers, body: payload),
+        'PUT' => _client.put(uri, headers: _headers, body: payload),
+        'PATCH' => _client.patch(uri, headers: _headers, body: payload),
+        'DELETE' => _client.delete(uri, headers: _headers),
+        _ => throw ApiException(0, 'unsupported method $method'),
+      };
+      resp = await call.timeout(_timeout);
     } on ApiException {
       rethrow;
+    } on TimeoutException {
+      throw ApiException(0, 'Waktu permintaan habis. Periksa koneksi Anda.');
     } catch (_) {
       throw ApiException(0, 'Tidak dapat terhubung ke server.');
     }

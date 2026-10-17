@@ -16,6 +16,7 @@ func Setup(
 	voiceService *service.VoiceService,
 	guardianActivityService *service.GuardianActivityService,
 	guardianNotificationService *service.GuardianNotificationService,
+	savedLocationService *service.SavedLocationService,
 ) *gin.Engine {
 	r := gin.Default()
 	r.Use(middleware.CORSMiddleware())
@@ -28,10 +29,21 @@ func Setup(
 	voiceHandler := handler.NewVoiceHandler(voiceService)
 	guardianActivityHandler := handler.NewGuardianActivityHandler(guardianActivityService)
 	guardianNotificationHandler := handler.NewGuardianNotificationHandler(guardianNotificationService)
+	savedLocationHandler := handler.NewSavedLocationHandler(savedLocationService)
 
 	auth := r.Group("/api/v1/auth")
 	{
 		auth.POST("/register", authHandler.RegisterOrLogin)
+	}
+
+	// HW live location — deliberately OUTSIDE /api/v1: the native Android
+	// FallGuardService PATCHes {origin}/heart-warrior/location (origin has
+	// no /api/v1 prefix), so the route lives here to match the shipped
+	// client instead of forcing a native change.
+	hwLocation := r.Group("/heart-warrior")
+	hwLocation.Use(middleware.AuthMiddleware(authService))
+	{
+		hwLocation.PATCH("/location", middleware.RoleMiddleware("heart_warrior"), savedLocationHandler.UpdateHWLocation)
 	}
 
 	protected := r.Group("/api/v1")
@@ -44,11 +56,17 @@ func Setup(
 		protected.POST("/profile/guardian", profileHandler.CreateGuardianProfile)
 		protected.GET("/profile", profileHandler.GetProfile)
 		protected.PUT("/heart-warrior/profile", middleware.RoleMiddleware("guardian"), profileHandler.UpdateHeartWarriorProfile)
-		protected.GET("/heart-warrior/profile", middleware.RoleMiddleware("heart_warrior"), profileHandler.GetHeartWarriorProfile)
+		// No RoleMiddleware: GetHeartWarriorProfile branches on role itself —
+		// HW gets their own record, Guardian gets one linked HW's record
+		// (heart_warrior_id required + ownership-checked), same pattern as
+		// GetSchedules/GetReport/GetActivityLog elsewhere in this router.
+		protected.GET("/heart-warrior/profile", profileHandler.GetHeartWarriorProfile)
 
 		protected.GET("/pairing/status", pairingHandler.GetStatus)
 		protected.GET("/pairing/my-code", middleware.RoleMiddleware("heart_warrior"), pairingHandler.GetMyCode)
 		protected.POST("/pairing/link", middleware.RoleMiddleware("guardian"), pairingHandler.LinkGuardian)
+		protected.GET("/guardian/heart-warriors", middleware.RoleMiddleware("guardian"), pairingHandler.ListHeartWarriors)
+		protected.DELETE("/guardian/heart-warriors/:id", middleware.RoleMiddleware("guardian"), pairingHandler.UnlinkHeartWarrior)
 
 		// Medication (FR-06, FR-07, FR-08)
 		protected.POST("/medications", medicationHandler.CreateSchedule)
@@ -65,6 +83,11 @@ func Setup(
 		protected.GET("/emergency/alerts", emergencyHandler.GetAlerts)
 		protected.PUT("/emergency/alerts/:id/status", emergencyHandler.UpdateAlertStatus)
 
+		// Fall cancellations — dismissed-detection ground truth for Bab 4
+		// (HW role only; internal analysis data, not Guardian-facing).
+		protected.POST("/emergency/fall-cancelled", middleware.RoleMiddleware("heart_warrior"), emergencyHandler.RecordFallCancellation)
+		protected.GET("/emergency/fall-cancelled", middleware.RoleMiddleware("heart_warrior"), emergencyHandler.GetFallCancellations)
+
 		// FCM (FR-14)
 		protected.POST("/emergency/fcm-token", emergencyHandler.RegisterFCMToken)
 
@@ -78,6 +101,10 @@ func Setup(
 		protected.GET("/guardian/notifications", middleware.RoleMiddleware("guardian"), guardianNotificationHandler.GetNotifications)
 		protected.PATCH("/guardian/notifications/:id/read", middleware.RoleMiddleware("guardian"), guardianNotificationHandler.MarkRead)
 		protected.PATCH("/guardian/notifications/read-all", middleware.RoleMiddleware("guardian"), guardianNotificationHandler.MarkAllRead)
+
+		// Guardian live-map GPS lookup — latest hw_locations row for one
+		// linked HW (404 "Lokasi belum tersedia" when never reported).
+		protected.GET("/guardian/heart-warrior-location", middleware.RoleMiddleware("guardian"), savedLocationHandler.GetHWLocation)
 	}
 
 	return r

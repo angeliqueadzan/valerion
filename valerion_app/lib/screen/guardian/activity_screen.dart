@@ -8,7 +8,8 @@ import '../../widget/neumorphic_widgets.dart';
 /// Guardian's full historical activity log for the linked HW — the archive
 /// view, as opposed to the Beranda tab's today-only snapshot.
 class ActivityScreen extends StatefulWidget {
-  const ActivityScreen({super.key});
+  final String heartWarriorId;
+  const ActivityScreen({super.key, required this.heartWarriorId});
 
   @override
   State<ActivityScreen> createState() => _ActivityScreenState();
@@ -33,13 +34,24 @@ class _ActivityScreenState extends State<ActivityScreen> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant ActivityScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The dashboard keeps this screen alive in an IndexedStack, so switching
+    // the selected HW reuses this State — reload for the newly selected one.
+    if (oldWidget.heartWarriorId != widget.heartWarriorId) {
+      _load();
+    }
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final resp = await _api.get('/guardian/activity-log?period=$_period');
+      final resp = await _api.get(
+          '/guardian/activity-log?period=$_period&heart_warrior_id=${widget.heartWarriorId}');
       final list = resp['data'] as List? ?? [];
       if (!mounted) return;
       setState(() {

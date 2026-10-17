@@ -20,14 +20,16 @@ const (
 )
 
 // EmergencyAlert is one row of emergency_alerts. Both Red (SOS/fall) and Yellow
-// alerts live in this table, distinguished by AlertLevel.
+// alerts live in this table, distinguished by AlertLevel. Latitude/Longitude
+// are nullable: a GPS-less SOS (see SOSRequest) is stored as NULL, never a
+// (0,0) placeholder that would misrepresent the patient's position.
 type EmergencyAlert struct {
 	ID              string    `json:"id"`
 	HeartWarriorID  string    `json:"heart_warrior_id"`
 	AlertType       string    `json:"alert_type"`
 	AlertLevel      string    `json:"alert_level"`
-	Latitude        float64   `json:"latitude"`
-	Longitude       float64   `json:"longitude"`
+	Latitude        *float64  `json:"latitude"`
+	Longitude       *float64  `json:"longitude"`
 	Status          string    `json:"status"`
 	SymptomReported string    `json:"symptom_reported,omitempty"`
 	BatteryLevel    int       `json:"battery_level,omitempty"`
@@ -37,9 +39,16 @@ type EmergencyAlert struct {
 // SOSRequest is the Red Alert payload. The client sends its own battery/name so
 // the FCM payload is complete even if the server-side profile lookup lags; see
 // AGENTS.md <sos-flow>.
+//
+// Latitude/Longitude are nullable, NOT required: rejecting the whole SOS
+// because GPS hasn't fixed yet would be worse than an alert without a
+// location — the audit's Opsi B (reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md,
+// item B3). When present they are validated as real coordinates (so a client
+// bug can't silently store (0,0) as if it were real); when absent the alert
+// is still recorded and pushed, just without a location.
 type SOSRequest struct {
-	Latitude       float64  `json:"latitude"`
-	Longitude      float64  `json:"longitude"`
+	Latitude       *float64 `json:"latitude" binding:"omitempty,min=-90,max=90"`
+	Longitude      *float64 `json:"longitude" binding:"omitempty,min=-180,max=180"`
 	AccuracyMeters *float64 `json:"accuracy_meters"`
 	BatteryLevel   int      `json:"battery_level"`
 	PatientName    string   `json:"patient_name"`
@@ -49,6 +58,7 @@ type SOSRequest struct {
 }
 
 // YellowAlertRequest is the preventive-tier payload (AGENTS.md <yellow-alert>).
+// Latitude/Longitude nullable — same B3/Opsi B rationale as SOSRequest.
 //
 // NOTE / FLAG FOR OWNER: the spec says Yellow Alert is voice-confirmation only,
 // with "no dedicated Yellow Alert button". The recovered Flutter code
@@ -57,10 +67,10 @@ type SOSRequest struct {
 // accepts both values to stay compatible with the recovered client; resolving
 // the design contradiction is a separate task.
 type YellowAlertRequest struct {
-	Latitude      float64 `json:"latitude"`
-	Longitude     float64 `json:"longitude"`
-	TriggerSource string  `json:"trigger_source" binding:"omitempty,oneof=button voice"`
-	Symptoms      string  `json:"symptoms"`
+	Latitude      *float64 `json:"latitude" binding:"omitempty,min=-90,max=90"`
+	Longitude     *float64 `json:"longitude" binding:"omitempty,min=-180,max=180"`
+	TriggerSource string   `json:"trigger_source" binding:"omitempty,oneof=button voice"`
+	Symptoms      string   `json:"symptoms"`
 }
 
 type UpdateAlertStatusRequest struct {
@@ -69,4 +79,21 @@ type UpdateAlertStatusRequest struct {
 
 type RegisterFCMTokenRequest struct {
 	Token string `json:"token" binding:"required"`
+}
+
+// FallCancellationRequest is the body HW sends when dismissing a fall
+// countdown ("SAYA BAIK-BAIK SAJA"). detected_at is the impact timestamp
+// the client recorded when the suspicion window opened.
+type FallCancellationRequest struct {
+	DetectedAt time.Time `json:"detected_at" binding:"required"`
+}
+
+// FallCancellation is one row of fall_cancellations — ground-truth data
+// for Bab 4 fall-detection evaluation (dismissed detections). Internal
+// analysis data, not shown in the Guardian activity feed.
+type FallCancellation struct {
+	ID             string    `json:"id"`
+	HeartWarriorID string    `json:"heart_warrior_id"`
+	DetectedAt     time.Time `json:"detected_at"`
+	CancelledAt    time.Time `json:"cancelled_at"`
 }

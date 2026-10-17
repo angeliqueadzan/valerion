@@ -41,6 +41,10 @@ func main() {
 		log.Printf("[server] migrations applied from %s", dir)
 	}
 
+	if cfg.FirebaseCredentialsPath == "" && !cfg.AuthDevBypass {
+		log.Fatal("[server] FIREBASE_CREDENTIALS_PATH is unset — refusing to start with unverified phone auth. Set FIREBASE_CREDENTIALS_PATH, or explicitly set AUTH_DEV_BYPASS=true for local dev only.")
+	}
+
 	fb := config.InitFirebase(cfg.FirebaseCredentialsPath)
 
 	// LLM classifier for Vale Voice (OpenRouter — see AGENTS.md <llm-config>).
@@ -48,14 +52,16 @@ func main() {
 
 	// Service layer.
 	notificationService := service.NewNotificationService(pool, fb.Messaging)
-	authService := service.NewAuthService(pool, fb.Auth, cfg.JWTSecret, cfg.JWTExpiryHours)
-	profileService := service.NewProfileService(pool)
+	authService := service.NewAuthService(pool, fb.Auth, cfg.JWTSecret, cfg.JWTExpiryHours, cfg.EncryptionKey)
+	profileService := service.NewProfileService(pool, cfg.EncryptionKey)
 	pairingService := service.NewPairingService(pool, notificationService)
-	medicationService := service.NewMedicationService(pool)
+	medicationService := service.NewMedicationService(pool, cfg.EncryptionKey)
 	emergencyService := service.NewEmergencyService(pool, notificationService)
-	voiceService := service.NewVoiceService(pool, llmService, notificationService)
-	guardianActivityService := service.NewGuardianActivityService(pool)
 	guardianNotificationService := service.NewGuardianNotificationService(pool)
+	voiceService := service.NewVoiceService(pool, llmService, notificationService, guardianNotificationService)
+	guardianActivityService := service.NewGuardianActivityService(pool)
+	geocodingService := service.NewGeocodingService(cfg.GeocodingAPIKey)
+	savedLocationService := service.NewSavedLocationService(pool, geocodingService)
 
 	r := router.Setup(
 		authService,
@@ -66,6 +72,7 @@ func main() {
 		voiceService,
 		guardianActivityService,
 		guardianNotificationService,
+		savedLocationService,
 	)
 
 	addr := ":" + cfg.Port

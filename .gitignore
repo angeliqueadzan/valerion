@@ -51,3 +51,6 @@ Archive/
 # AI agent/skill definitions
 AGENT/
 SKILL/
+
+# Bug report screenshots
+bugs/

@@ -46,7 +46,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: const Text('Izin dibutuhkan'),
           content: const Text(
-            'Deteksi jatuh butuh izin Lokasi (Selalu) dan Sensor. '
+            'Deteksi jatuh butuh izin Lokasi (Selalu) dan Aktivitas Fisik. '
             'Buka Pengaturan untuk mengaktifkannya — FallGuard tetap berjalan '
             'dengan kemampuan terbatas sampai izin diberikan.',
           ),

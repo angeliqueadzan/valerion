@@ -41,6 +41,12 @@ class FallGuardProvider extends ChangeNotifier {
   static const Duration stillnessDuration = Duration(seconds: 10);
   static const int countdownSeconds = 15;
 
+  /// Grace window right after impact where post-impact bounce/vibration is
+  /// NOT treated as "the person is moving" — see rationale at its call site
+  /// in [_processAccelSample]. Not a thesis-locked value; tune freely if
+  /// field data (T7/T7b) shows it's too short or too long.
+  static const Duration _postImpactSettleGrace = Duration(milliseconds: 800);
+
   /// Gyro-gate threshold (rad/s) at the impact moment. Named constant so
   /// Bab 4 can sweep it; default 1.5 per gelombang-1 decision.
   static const double gyroConfirmThresholdRadPerSec =
@@ -93,6 +99,13 @@ class FallGuardProvider extends ChangeNotifier {
   bool get monitoring => _monitoring;
   bool get fallSuspected => _fallSuspected;
   int get countdown => _countdown;
+
+  /// True once an expired (or send-now) countdown has started dispatching
+  /// the Red Alert SOS. [cancelCountdown] checks this to avoid the race
+  /// described in reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md
+  /// (F2): the UI must disable/hide the cancel button once this flips true,
+  /// since the SOS can no longer actually be stopped.
+  bool get sosDispatched => _sosDispatched;
 
   double get gyroX => _gyroX;
   double get gyroY => _gyroY;
@@ -158,12 +171,8 @@ class FallGuardProvider extends ChangeNotifier {
         _processAccelSample(_AccelSource.native, s.x, s.y, s.z);
         break;
       case SensorKind.gyroscope:
-        _gyroX = s.x;
-        _gyroY = s.y;
-        _gyroZ = s.z;
-        _lastRotationRateAt = _lastNativeSampleAt;
-        // No notifyListeners(): gyro can arrive at up to 50 Hz and nothing in
-        // the UI renders it live.
+        _processGyroSample(
+            _AccelSource.native, s.x, s.y, s.z, _lastNativeSampleAt!);
         break;
     }
   }
@@ -182,11 +191,18 @@ class FallGuardProvider extends ChangeNotifier {
   /// native only on the next [start].
   void _demoteToFallback() {
     if (_activeSource == _AccelSource.fallback) return;
+    debugPrint('[FallGuard DEBUG] demoted native -> sensors_plus fallback '
+        '(native stream errored/went silent)');
     _activeSource = _AccelSource.fallback;
     _accelSub ??= accelerometerEventStream().listen(_onAccel);
     _gyroSub ??= gyroscopeEventStream().listen(_onGyro);
     _resetImpact(); // don't let a half-observed window finish across a switch
-    // _nativeSub stays open so gyro data still flows if the service recovers.
+    // _nativeSub stays open (native gyro samples may still arrive), but
+    // _processGyroSample's source guard below drops them while fallback is
+    // active — only one source may ever write _gyroX/Y/Z, same invariant as
+    // accel. Without that guard, native and sensors_plus gyro events would
+    // interleave into the same fields and corrupt the gyro gate's reading at
+    // the impact moment (F3, reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md).
   }
 
   Future<void> stop() async {
@@ -218,11 +234,24 @@ class FallGuardProvider extends ChangeNotifier {
       _processAccelSample(_AccelSource.fallback, e.x, e.y, e.z);
 
   void _onGyro(GyroscopeEvent e) {
-    _gyroX = e.x;
-    _gyroY = e.y;
-    _gyroZ = e.z;
-    _lastRotationRateAt = DateTime.now();
-    // No notifyListeners(): nothing in the UI renders gyro live.
+    _processGyroSample(_AccelSource.fallback, e.x, e.y, e.z, DateTime.now());
+  }
+
+  /// Gyro gate input, guarded the same way as [_processAccelSample]: only
+  /// the currently active source may update [_gyroX]/[_gyroY]/[_gyroZ]. Both
+  /// native and sensors_plus gyro streams can be live at once after a
+  /// demote (see [_demoteToFallback]), so without this guard their samples
+  /// would interleave and corrupt the reading [_gyroConfirmsImpact] checks
+  /// at the impact moment.
+  void _processGyroSample(
+      _AccelSource src, double x, double y, double z, DateTime at) {
+    if (src != _activeSource) return;
+    _gyroX = x;
+    _gyroY = y;
+    _gyroZ = z;
+    _lastRotationRateAt = at;
+    // No notifyListeners(): gyro can arrive at up to 50 Hz and nothing in
+    // the UI renders it live.
   }
 
   /// Fall-detection state machine. The formula and the 2.5G / |M-1|<=0.3G /
@@ -232,6 +261,20 @@ class FallGuardProvider extends ChangeNotifier {
     if (src != _activeSource) return; // exactly one source drives detection
 
     final magnitudeG = fd.accelMagnitudeG(x, y, z);
+
+    if (magnitudeG >= _impactThresholdG - 0.5) {
+      // TEMP DIAGNOSTIC (2026-10-16): no sensor telemetry is persisted
+      // anywhere, so a failed field drop test is otherwise unexplainable.
+      // Remove once the trigger-miss is root-caused.
+      final gyroMag = _lastRotationRateAt == null
+          ? null
+          : fd.gyroMagnitudeRadPerSec(_gyroX, _gyroY, _gyroZ);
+      debugPrint(
+          '[FallGuard DEBUG] src=$src M=${magnitudeG.toStringAsFixed(2)}G '
+          'gyro=${gyroMag?.toStringAsFixed(2) ?? "null"}rad/s '
+          'impactSeen=$_impactSeen gateOn=$enableGyroGate '
+          'gatePass=${_gyroConfirmsImpact()}');
+    }
 
     if (!_impactSeen && magnitudeG >= _impactThresholdG) {
       if (enableGyroGate && !_gyroConfirmsImpact()) return; // low rotation: not a fall
@@ -247,12 +290,23 @@ class FallGuardProvider extends ChangeNotifier {
     }
 
     if (_impactSeen && !_fallSuspected) {
+      final sinceImpact =
+          DateTime.now().difference(_suspectedAt ?? DateTime.now());
+
+      // Settle grace: a real impact (floor or body) often bounces/vibrates
+      // for a short moment afterward — confirmed 2026-10-16 via adb logcat
+      // on a real floor drop (6-12G impact, gyro gate passed) where a single
+      // post-impact sample 150-200ms later still exceeded the stillness
+      // floor and cancelled the detection before the 10s window could ever
+      // complete. Ignoring movement during this short window doesn't touch
+      // the thesis-locked impact/stillness/duration values (Bab 3) — it
+      // only delays when the stillness clock starts being enforced.
+      if (sinceImpact < _postImpactSettleGrace) return;
+
       // Movement above the stillness floor during the window cancels the
       // suspicion — the person is clearly moving.
       final movingG = (magnitudeG - 1.0).abs(); // subtract gravity baseline
-      if (movingG > stillnessThresholdG &&
-          DateTime.now().difference(_suspectedAt ?? DateTime.now()) <
-              stillnessDuration) {
+      if (movingG > stillnessThresholdG && sinceImpact < stillnessDuration) {
         _resetImpact();
       }
     }
@@ -297,9 +351,16 @@ class FallGuardProvider extends ChangeNotifier {
   /// HW pressed "SAYA BAIK-BAIK SAJA" before the countdown expired. Logs the
   /// dismissed detection for the Guardian activity feed (migration 008) and
   /// clears state. No SOS is sent.
+  ///
+  /// No-op once [sosDispatched] is already true: the expiry SOS dispatch
+  /// (`_fireExpirySos`) may still be awaiting a slow GPS fix when the UI
+  /// lets this fire, and there is no way to actually stop an SOS that has
+  /// already started sending. Without this guard, cancelling here would
+  /// reset state and log a false "cancelled" while the real SOS still lands
+  /// at the Guardian moments later (F2 in the audit above).
   Future<void> cancelCountdown() async {
+    if (_sosDispatched) return;
     _countdownTimer?.cancel();
-    _sosDispatched = false;
     final detectedAt = _suspectedAt ?? DateTime.now();
     _fallSuspected = false;
     _resetImpact();

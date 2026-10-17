@@ -44,8 +44,9 @@ class SensorSample {
 
 /// Dart side of the FallGuard native bridge.
 ///
-/// - `valerion/fall_guard` MethodChannel: lifecycle control (start/stop),
-///   implemented in MainActivity.kt (recovered — do not edit).
+/// - `valerion/fall_guard` MethodChannel: lifecycle control (start/stop) plus
+///   credential persistence for the SOS Widget/lock-screen action (FR-17),
+///   implemented in MainActivity.kt.
 /// - `valerion/sensor_events` EventChannel: the raw accelerometer + gyroscope
 ///   stream from the native Android Foreground Service (FallGuardService.kt).
 ///   Only emits while that service is running.
@@ -79,6 +80,26 @@ class FallGuardService {
   Future<bool> isServiceRunning() async {
     final running = await _channel.invokeMethod<bool>('isServiceRunning');
     return running ?? false;
+  }
+
+  /// Persists the JWT + API base URL to the native encrypted store
+  /// independent of FallGuard's own lifecycle (FR-17 SOS Widget needs to
+  /// authenticate even when FallGuard monitoring is off — previously
+  /// credentials were only written as a side effect of [startService]).
+  /// Call once per login/token refresh, not tied to FallGuard start/stop.
+  Future<void> persistCredentials({
+    required String authToken,
+    required String baseUrl,
+  }) async {
+    try {
+      await _channel.invokeMethod('persistCredentials', {
+        'authToken': authToken,
+        'baseUrl': baseUrl,
+      });
+    } catch (_) {
+      // Best-effort: a failed persist must not block login. FallGuard's own
+      // startService() still writes these too, as a second chance.
+    }
   }
 
   /// Raw sensor readings from the native Foreground Service. Emits only while

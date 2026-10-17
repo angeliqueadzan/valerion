@@ -1,4 +1,5 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +9,7 @@ import 'config/theme.dart';
 import 'provider/auth_provider.dart';
 import 'provider/emergency_provider.dart';
 import 'provider/fall_guard_provider.dart';
+import 'provider/guardian_provider.dart';
 import 'provider/medication_provider.dart';
 import 'provider/silent_mode_provider.dart';
 import 'screen/auth/login_screen.dart';
@@ -18,24 +20,34 @@ import 'screen/guardian/guardian_pairing_screen.dart';
 import 'screen/guardian/hw_health_form_screen.dart';
 import 'screen/heart_warrior/home_screen.dart';
 import 'screen/heart_warrior/pairing_code_screen.dart';
+import 'service/fcm_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
+  // Must be registered before runApp — firebase_messaging requirement.
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   await initializeDateFormatting('id_ID', null);
 
   final auth = AuthProvider();
   final silent = SilentModeProvider();
+  final fallGuard = FallGuardProvider();
   await auth.bootstrap();
   await silent.load();
+  auth.bindFallGuardStop(fallGuard.stop);
 
-  runApp(ValerionApp(auth: auth, silent: silent));
+  runApp(ValerionApp(auth: auth, silent: silent, fallGuard: fallGuard));
 }
 
 class ValerionApp extends StatelessWidget {
   final AuthProvider auth;
   final SilentModeProvider silent;
-  const ValerionApp({super.key, required this.auth, required this.silent});
+  final FallGuardProvider fallGuard;
+  const ValerionApp(
+      {super.key,
+      required this.auth,
+      required this.silent,
+      required this.fallGuard});
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +57,8 @@ class ValerionApp extends StatelessWidget {
         ChangeNotifierProvider.value(value: silent),
         ChangeNotifierProvider(create: (_) => EmergencyProvider()),
         ChangeNotifierProvider(create: (_) => MedicationProvider()),
-        ChangeNotifierProvider(create: (_) => FallGuardProvider()),
+        ChangeNotifierProvider(create: (_) => GuardianProvider()),
+        ChangeNotifierProvider.value(value: fallGuard),
       ],
       child: MaterialApp(
         title: 'Valerion',
@@ -79,8 +92,10 @@ class _AppRoot extends StatelessWidget {
 
 /// Local navigation state machine for a signed-in, role-selected user:
 /// onboarding -> pairing -> (guardian: health form) -> dashboard/home.
-/// The pairing screens self-check /pairing/status and skip themselves when the
-/// account is already paired.
+/// The HW pairing screen self-checks /pairing/status and skips itself when
+/// already paired; the Guardian pairing screen checks
+/// GET /guardian/heart-warriors instead (a Guardian may have more than one
+/// linked HW, so a single paired/unpaired flag no longer applies).
 class _RoleFlow extends StatefulWidget {
   final bool isHeartWarrior;
   const _RoleFlow({super.key, required this.isHeartWarrior});
@@ -93,6 +108,10 @@ enum _Step { loading, onboarding, pairing, healthForm, main }
 
 class _RoleFlowState extends State<_RoleFlow> {
   _Step _step = _Step.loading;
+
+  // Set when GuardianPairingScreen links a new HW, so HwHealthFormScreen
+  // knows which of the (up to 3) linked HWs to fill in the health form for.
+  String? _pendingHealthFormHwId;
 
   String get _onboardKey => 'valerion.onboarded.${widget.isHeartWarrior ? 'hw' : 'guardian'}';
 
@@ -140,11 +159,17 @@ class _RoleFlowState extends State<_RoleFlow> {
         }
         return GuardianPairingScreen(
           onAlreadyPaired: () => setState(() => _step = _Step.main),
-          onLinked: () => setState(() => _step = _Step.healthForm),
+          onLinked: (heartWarriorId) => setState(() {
+            _pendingHealthFormHwId = heartWarriorId;
+            _step = _Step.healthForm;
+          }),
         );
 
       case _Step.healthForm:
-        return HwHealthFormScreen(onSubmitted: () => setState(() => _step = _Step.main));
+        return HwHealthFormScreen(
+          heartWarriorId: _pendingHealthFormHwId!,
+          onSubmitted: () => setState(() => _step = _Step.main),
+        );
 
       case _Step.main:
         if (widget.isHeartWarrior) {

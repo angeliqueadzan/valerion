@@ -1,0 +1,101 @@
+transcript,ground_truth
+tolong saya jatuh di kamar mandi,DARURAT
+saya jatuh tidak bisa bangun,DARURAT
+nyeri dada hebat tolong,DARURAT
+sesak napas parah minta tolong,DARURAT
+kepala terbentur berdarah tolong,DARURAT
+tulung abdi ragrag di kamar mandi,DARURAT
+tulung nyeri dada abdi parah,DARURAT
+teu kuat napas tulung,DARURAT
+abdi murag teu bisa hudang tulung,DARURAT
+tulung sirah abdi mumet pisan sareng nyeri,DARURAT
+tulung aku tiba neng kamar mandi,DARURAT
+tulung dhadha lara nemen,DARURAT
+ora bisa ambegan tulung,DARURAT
+aku ambruk ora bisa tangi tulung,DARURAT
+tulung sirah mumet lan awakku lemes banget,DARURAT
+tolong aku tiba neng kamar mandi,DARURAT
+tulung saya sesak napas parah,DARURAT
+help saya jatuh tidak bisa bergerak,DARURAT
+tolong dhadha lara tenan iki,DARURAT
+abdi jatuh teu bisa bangun tulung,DARURAT
+apakah saya sudah minum obat pagi ini,OBAT
+jam berapa jadwal obat berikutnya,OBAT
+obat amlodipine diminum kapan,OBAT
+saya sudah minum obat darah tinggi,OBAT
+ingatkan saya minum obat malam ini,OBAT
+abdi tos nginum obat isuk ieu,OBAT
+iraha jadwal obat salajengna,OBAT
+obat darah tinggi diinum iraha,OBAT
+abdi tos nginum obat jantung,OBAT
+pangelingkeun abdi nginum obat wengi,OBAT
+aku wis ngombe obat esuk iki,OBAT
+jam pira jadwal obat sabanjure,OBAT
+obat darah duwur diombe kapan,OBAT
+aku wis ngombe obat jantung,OBAT
+elingna aku ngombe obat bengi,OBAT
+saya sudah minum obat apa belum ya,OBAT
+jam berapa minum obat amlodipine,OBAT
+abdi tos nginum obat darah tinggi,OBAT
+aku mau tanya jadwal obat jantung,OBAT
+obat jantung diminum sebelum atau sesudah makan,OBAT
+tolong teleponkan anak saya,BANTUAN
+hubungi guardian saya sekarang,BANTUAN
+minta tolong hubungi keluarga,BANTUAN
+teleponkan dokter untuk kontrol,BANTUAN
+tolong panggilkan tetangga,BANTUAN
+pangteleponkeun anak abdi,BANTUAN
+hubungi kulawargi abdi ayeuna,BANTUAN
+tulung telepon dokter kanggo kontrol,BANTUAN
+pangneleponkeun tatanggi,BANTUAN
+abdi hoyong dihubungi ku anak,BANTUAN
+tulung teleponna anakku,BANTUAN
+hubungi keluargaku saiki,BANTUAN
+tulung telepon dokter kanggo kontrol,BANTUAN
+pangcelukna tanggaku,BANTUAN
+aku njaluk dihubungi anak,BANTUAN
+tolong hubungi anak saya ya,BANTUAN
+teleponkeun keluarga abdi,BANTUAN
+tulung hubungi dokter abdi,BANTUAN
+tolong panggilkan anakku ke sini,BANTUAN
+hubungi guardian saya kalau sempat,BANTUAN
+saya agak pusing,GEJALA
+badan terasa lemas hari ini,GEJALA
+mual sedikit sejak pagi,GEJALA
+tidak enak badan hari ini,GEJALA
+kepala terasa ringan,GEJALA
+sirah rada mumet,GEJALA
+awak karasa leuleus dinten ieu,GEJALA
+rada mual ti isuk,GEJALA
+teu raos awak dinten ieu,GEJALA
+sirah karasa hampang,GEJALA
+sirahku rada mumet,GEJALA
+awakku krasa lemes dino iki,GEJALA
+rada mual wiwit isuk,GEJALA
+awak ora kepenak dino iki,GEJALA
+sirah krasa enteng,GEJALA
+saya rada mumet hari ini,GEJALA
+awak lemes tidak enak badan,GEJALA
+mual sitik sejak pagi,GEJALA
+tidak enak badan teh hari ini,GEJALA
+sirah pusing sedikit saja,GEJALA
+hari ini cuaca cerah sekali,TIDAK_DIKENAL
+apa kabar semuanya,TIDAK_DIKENAL
+putar musik dangdut,TIDAK_DIKENAL
+berapa harga beras sekarang,TIDAK_DIKENAL
+ganti channel televisi,TIDAK_DIKENAL
+kumaha damang sadayana,TIDAK_DIKENAL
+puterkeun musik karesep,TIDAK_DIKENAL
+sabaraha harga beas ayeuna,TIDAK_DIKENAL
+dongeng sateuacan bobo,TIDAK_DIKENAL
+gentos channel tv,TIDAK_DIKENAL
+piye kabare kabeh,TIDAK_DIKENAL
+puterna musik kesenenganku,TIDAK_DIKENAL
+pira rega beras saiki,TIDAK_DIKENAL
+critakna dongeng sadurunge turu,TIDAK_DIKENAL
+ganti channel tv,TIDAK_DIKENAL
+apa kabar hari ini,TIDAK_DIKENAL
+putar musik kesukaan saya,TIDAK_DIKENAL
+berapa harga beras sekarang ya,TIDAK_DIKENAL
+halo halo test satu dua tiga,TIDAK_DIKENAL
+jam berapa sekarang,TIDAK_DIKENAL

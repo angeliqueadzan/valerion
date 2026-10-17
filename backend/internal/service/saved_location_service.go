@@ -13,30 +13,41 @@ import (
 var ErrHomeAlreadyExists = errors.New("a home location is already saved for this heart warrior")
 
 type SavedLocationService struct {
-	pool *pgxpool.Pool
+	pool      *pgxpool.Pool
+	geocoding *GeocodingService
 }
 
-func NewSavedLocationService(pool *pgxpool.Pool) *SavedLocationService {
-	return &SavedLocationService{pool: pool}
+func NewSavedLocationService(pool *pgxpool.Pool, geocoding *GeocodingService) *SavedLocationService {
+	return &SavedLocationService{pool: pool, geocoding: geocoding}
 }
 
-// linkedHWUserID resolves the users.id of the HW linked to this Guardian.
-// heart_warrior_profiles.guardian_id points at the Guardian's users.id, and
-// hw_locations/saved_locations key off the HW's users.id (not
-// heart_warrior_profiles.id), so this returns user_id, not profiles.id.
-func (s *SavedLocationService) linkedHWUserID(ctx context.Context, guardianUserID string) (string, error) {
+// resolveLinkedHWUserID validates that heartWarriorID (a
+// heart_warrior_profiles.id) is linked to guardianUserID, and resolves it to
+// the HW's users.id — hw_locations/saved_locations key off the HW's users.id,
+// not heart_warrior_profiles.id. A Guardian may have up to
+// MaxHeartWarriorsPerGuardian linked HWs, so heartWarriorID must always be
+// supplied and checked; it is never inferred.
+func (s *SavedLocationService) resolveLinkedHWUserID(ctx context.Context, guardianUserID, heartWarriorID string) (string, error) {
+	if heartWarriorID == "" {
+		return "", errors.New("heart_warrior_id wajib diisi")
+	}
 	var hwUserID string
 	err := s.pool.QueryRow(ctx,
-		`SELECT user_id FROM heart_warrior_profiles WHERE guardian_id = $1`, guardianUserID,
+		`SELECT user_id FROM heart_warrior_profiles WHERE id = $1 AND guardian_id = $2`,
+		heartWarriorID, guardianUserID,
 	).Scan(&hwUserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotLinkedToGuardian
+	}
 	if err != nil {
-		return "", fmt.Errorf("no linked heart warrior found: %w", err)
+		return "", fmt.Errorf("resolve linked heart warrior: %w", err)
 	}
 	return hwUserID, nil
 }
 
-func (s *SavedLocationService) GetForGuardian(ctx context.Context, guardianUserID string) ([]model.SavedLocation, error) {
-	hwUserID, err := s.linkedHWUserID(ctx, guardianUserID)
+// GetForGuardian lists saved locations for one HW linked to guardianUserID.
+func (s *SavedLocationService) GetForGuardian(ctx context.Context, guardianUserID, heartWarriorID string) ([]model.SavedLocation, error) {
+	hwUserID, err := s.resolveLinkedHWUserID(ctx, guardianUserID, heartWarriorID)
 	if err != nil {
 		return nil, err
 	}
@@ -68,8 +79,8 @@ func (s *SavedLocationService) getByHW(ctx context.Context, hwUserID string) ([]
 	return locations, nil
 }
 
-func (s *SavedLocationService) Create(ctx context.Context, guardianUserID string, req *model.CreateSavedLocationRequest) (*model.SavedLocation, error) {
-	hwUserID, err := s.linkedHWUserID(ctx, guardianUserID)
+func (s *SavedLocationService) Create(ctx context.Context, guardianUserID, heartWarriorID string, req *model.CreateSavedLocationRequest) (*model.SavedLocation, error) {
+	hwUserID, err := s.resolveLinkedHWUserID(ctx, guardianUserID, heartWarriorID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,8 +111,8 @@ func (s *SavedLocationService) Create(ctx context.Context, guardianUserID string
 	return &l, nil
 }
 
-func (s *SavedLocationService) Delete(ctx context.Context, guardianUserID, locationID string) error {
-	hwUserID, err := s.linkedHWUserID(ctx, guardianUserID)
+func (s *SavedLocationService) Delete(ctx context.Context, guardianUserID, heartWarriorID, locationID string) error {
+	hwUserID, err := s.resolveLinkedHWUserID(ctx, guardianUserID, heartWarriorID)
 	if err != nil {
 		return err
 	}
@@ -118,22 +129,59 @@ func (s *SavedLocationService) Delete(ctx context.Context, guardianUserID, locat
 	return nil
 }
 
-// GetLatestHWLocation returns the linked HW's latest known GPS position.
-func (s *SavedLocationService) GetLatestHWLocation(ctx context.Context, guardianUserID string) (*model.HWLocation, error) {
-	hwUserID, err := s.linkedHWUserID(ctx, guardianUserID)
+// UpsertHWLocation records the HW's own latest GPS position (hw_locations
+// keeps exactly one row per HW, keyed by users.id). Called by the HW app /
+// native FallGuardService — hwUserID comes from the JWT context, never from
+// the request body.
+//
+// batteryLevel is optional: nil keeps the previously stored value (COALESCE),
+// so a client that does not send it never erases a known battery with NULL.
+func (s *SavedLocationService) UpsertHWLocation(ctx context.Context, hwUserID string, latitude, longitude float64, batteryLevel *int) (*model.HWLocation, error) {
+	var loc model.HWLocation
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO hw_locations (hw_id, latitude, longitude, battery_level, updated_at)
+		VALUES ($1, $2, $3, $4, NOW())
+		ON CONFLICT (hw_id) DO UPDATE SET
+			latitude = EXCLUDED.latitude,
+			longitude = EXCLUDED.longitude,
+			battery_level = COALESCE(EXCLUDED.battery_level, hw_locations.battery_level),
+			updated_at = NOW()
+		RETURNING latitude, longitude, battery_level, updated_at`,
+		hwUserID, latitude, longitude, batteryLevel,
+	).Scan(&loc.Latitude, &loc.Longitude, &loc.BatteryLevel, &loc.UpdatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("upsert hw location: %w", err)
+	}
+	return &loc, nil
+}
+
+// GetLatestHWLocation returns the latest known GPS position of one HW linked
+// to guardianUserID.
+func (s *SavedLocationService) GetLatestHWLocation(ctx context.Context, guardianUserID, heartWarriorID string) (*model.HWLocation, error) {
+	hwUserID, err := s.resolveLinkedHWUserID(ctx, guardianUserID, heartWarriorID)
 	if err != nil {
 		return nil, err
 	}
 
 	var loc model.HWLocation
 	err = s.pool.QueryRow(ctx,
-		`SELECT latitude, longitude, updated_at FROM hw_locations WHERE hw_id = $1`, hwUserID,
-	).Scan(&loc.Latitude, &loc.Longitude, &loc.UpdatedAt)
+		`SELECT latitude, longitude, battery_level, updated_at FROM hw_locations WHERE hw_id = $1`, hwUserID,
+	).Scan(&loc.Latitude, &loc.Longitude, &loc.BatteryLevel, &loc.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("query hw location: %w", err)
 	}
+
+	// Best-effort enrichment: reverse geocoding failing (or being
+	// unconfigured) must never fail this read — the Guardian dashboard
+	// already has a coordinate fallback for a nil Address.
+	if s.geocoding != nil {
+		if address := s.geocoding.ReverseGeocode(ctx, loc.Latitude, loc.Longitude); address != "" {
+			loc.Address = &address
+		}
+	}
+
 	return &loc, nil
 }

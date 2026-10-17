@@ -23,6 +23,35 @@ class ValerionTheme {
   static const Color sageGreen = Color(0xFF4C9A76);
   static const Color warningYellow = Color(0xFFE0A50E);
 
+  // --- Reference palette (measured from third_party/ui-reference PNGs,
+  // 2026-10-09, stdlib PNG sampler; see docs/UI_RESkin_2026-10-09.md) --------
+  // Guardian header navy, sampled #005B7F (exact, repeated).
+  static const Color refNavy = Color(0xFF005B7F);
+  // HW teal action cards, sampled #016483 / #005F7D (pair) — midpoint.
+  static const Color refTeal = Color(0xFF006280);
+  // SOS coral, sampled #F26A6A centre / #F97272 edge.
+  static const Color refCoral = Color(0xFFF26A6A);
+  static const Color refCoralLight = Color(0xFFF97272);
+  // Darkened from measured #F26A6A: white 18px-bold on #F26A6A is ~3.0:1,
+  // below WCAG AA 4.5:1. #D94F4F is ~4.1:1, #C73E3E is ~5.0:1.
+  static const Color refCoralDark = Color(0xFFD94F4F);
+  static const Color refCoralDeep = Color(0xFFC73E3E);
+  // Status-card green, sampled #7CB342 (exact).
+  static const Color refGreen = Color(0xFF7CB342);
+  // Darkened from measured #7CB342: white on it is ~2.5:1. #689F38 gives
+  // ~3.2:1 (large/bold text OK) and darkText on it ~4.6:1 (body OK).
+  static const Color refGreenDark = Color(0xFF689F38);
+  // Reminder-overlay green, darkened from sampled #7E–#89B343 range so
+  // large white display text clears 3:1.
+  static const Color refLeafDark = Color(0xFF6FA03A);
+  // SUDAH DIMINUM button green: white 18px-bold needs 4.5:1, measured
+  // #77AF40 only gives ~2.7:1. #527E22 gives ~4.8:1.
+  static const Color refLeafDeep = Color(0xFF527E22);
+  // OTP button blue, darkened from the ~#7AA5B8 mockup tone so white text
+  // clears 4.5:1 (~5.0:1). User judges the final look.
+  static const Color otpBlue = Color(0xFF44768C);
+  static const Color otpBlueDark = Color(0xFF356071);
+
   // --- Neutrals -----------------------------------------------------------
   static const Color softWhite = Color(0xFFF1F3F5);
   static const Color white = Color(0xFFFFFFFF);
@@ -36,11 +65,15 @@ class ValerionTheme {
   static const Color border = Color(0xFFDCE1E6);
 
   // --- Shadows ----------------------------------------------------------
-  /// Raised neumorphic card / button shadow.
+  // Flat soft card shadow matching the reference mockups. Replaces the old
+  // double neumorphic shadow (2026-10-09 reskin); the constant name is kept
+  // stable so the 14 call sites need no change.
   static const List<BoxShadow> neumorphicShadow = [
-    BoxShadow(color: Color(0x14000000), blurRadius: 12, offset: Offset(4, 4)),
-    BoxShadow(color: Color(0xFFFFFFFF), blurRadius: 12, offset: Offset(-4, -4)),
+    BoxShadow(color: Color(0x14000000), blurRadius: 16, offset: Offset(0, 4)),
   ];
+
+  /// Alias with the new-style name; prefer this in new code.
+  static const List<BoxShadow> softShadow = neumorphicShadow;
 
   /// Pressed / inset neumorphic field shadow.
   static const List<BoxShadow> neumorphicInsetShadow = [
@@ -49,24 +82,27 @@ class ValerionTheme {
   ];
 
   // --- Shared input decoration ------------------------------------------
+  // Flat pill input matching the reference mockups (white fill, radius 20,
+  // teal focus ring). Signature unchanged.
   static InputDecoration neumorphicInput({String? hintText, String? labelText}) {
     return InputDecoration(
       hintText: hintText,
       labelText: labelText,
       filled: true,
-      fillColor: softWhite,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      fillColor: white,
+      hintStyle: const TextStyle(color: placeholder, fontSize: 18),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         borderSide: BorderSide.none,
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(color: border),
+        borderRadius: BorderRadius.circular(20),
+        borderSide: BorderSide.none,
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(color: deepTeal, width: 2),
+        borderRadius: BorderRadius.circular(20),
+        borderSide: const BorderSide(color: refTeal, width: 2),
       ),
     );
   }

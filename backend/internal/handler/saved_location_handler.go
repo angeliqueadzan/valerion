@@ -17,11 +17,18 @@ func NewSavedLocationHandler(savedLocationService *service.SavedLocationService)
 	return &SavedLocationHandler{savedLocationService: savedLocationService}
 }
 
+// GetForGuardian backs the Guardian's saved-locations list. heart_warrior_id
+// is required as a query param — a Guardian may have more than one linked HW.
 func (h *SavedLocationHandler) GetForGuardian(c *gin.Context) {
 	userID, _ := c.Get("user_id")
-	locations, err := h.savedLocationService.GetForGuardian(c.Request.Context(), userID.(string))
+	heartWarriorID := c.Query("heart_warrior_id")
+	locations, err := h.savedLocationService.GetForGuardian(c.Request.Context(), userID.(string), heartWarriorID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if errors.Is(err, service.ErrNotLinkedToGuardian) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": locations})
@@ -37,18 +44,25 @@ func (h *SavedLocationHandler) GetForHeartWarrior(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": locations})
 }
 
+// Create backs the Guardian's add-saved-location action. heart_warrior_id is
+// required as a query param — a Guardian may have more than one linked HW.
 func (h *SavedLocationHandler) Create(c *gin.Context) {
 	userID, _ := c.Get("user_id")
+	heartWarriorID := c.Query("heart_warrior_id")
 	var req model.CreateSavedLocationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	location, err := h.savedLocationService.Create(c.Request.Context(), userID.(string), &req)
+	location, err := h.savedLocationService.Create(c.Request.Context(), userID.(string), heartWarriorID, &req)
 	if err != nil {
 		if errors.Is(err, service.ErrHomeAlreadyExists) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, service.ErrNotLinkedToGuardian) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -57,21 +71,56 @@ func (h *SavedLocationHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, location)
 }
 
+// Delete backs the Guardian's remove-saved-location action. heart_warrior_id
+// is required as a query param — a Guardian may have more than one linked HW.
 func (h *SavedLocationHandler) Delete(c *gin.Context) {
 	userID, _ := c.Get("user_id")
+	heartWarriorID := c.Query("heart_warrior_id")
 	locationID := c.Param("id")
 
-	if err := h.savedLocationService.Delete(c.Request.Context(), userID.(string), locationID); err != nil {
+	if err := h.savedLocationService.Delete(c.Request.Context(), userID.(string), heartWarriorID, locationID); err != nil {
+		if errors.Is(err, service.ErrNotLinkedToGuardian) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
 }
 
+// UpdateHWLocation backs PATCH /heart-warrior/location. The HW app (and the
+// native FallGuardService, which PATCHes {"latitude","longitude"} every few
+// minutes) upserts its own latest GPS position; hwUserID comes from the JWT
+// context, so a HW can only ever write their own row.
+func (h *SavedLocationHandler) UpdateHWLocation(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+
+	var req model.UpdateHWLocationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	loc, err := h.savedLocationService.UpsertHWLocation(c.Request.Context(), userID.(string), req.Latitude, req.Longitude, req.BatteryLevel)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, loc)
+}
+
+// GetHWLocation backs the Guardian's live-map GPS lookup. heart_warrior_id is
+// required as a query param — a Guardian may have more than one linked HW.
 func (h *SavedLocationHandler) GetHWLocation(c *gin.Context) {
 	userID, _ := c.Get("user_id")
-	loc, err := h.savedLocationService.GetLatestHWLocation(c.Request.Context(), userID.(string))
+	heartWarriorID := c.Query("heart_warrior_id")
+	loc, err := h.savedLocationService.GetLatestHWLocation(c.Request.Context(), userID.(string), heartWarriorID)
 	if err != nil {
+		if errors.Is(err, service.ErrNotLinkedToGuardian) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

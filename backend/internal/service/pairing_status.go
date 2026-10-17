@@ -15,16 +15,31 @@ import (
 // registers GET /pairing/status, but the recovered pairing_service.go /
 // pairing_handler.go did not carry this method. Kept in a separate file so the
 // recovered files stay untouched.
-func (s *PairingService) GetStatus(ctx context.Context, userID, role string) (*model.PairingStatus, error) {
+//
+// A Guardian can now be linked to more than one HW (MaxHeartWarriorsPerGuardian),
+// so "am I paired at all" is no longer answerable with a single row — that
+// question is answered by GET /guardian/heart-warriors (empty list = not
+// paired) instead. This Guardian branch answers a different, narrower
+// question — "is this specific heart_warrior_id one of mine, and what's its
+// name" — so heartWarriorID is required and ownership is checked before any
+// data is returned.
+func (s *PairingService) GetStatus(ctx context.Context, userID, role, heartWarriorID string) (*model.PairingStatus, error) {
 	switch role {
 	case model.RoleGuardian:
-		var fullName string
-		err := s.pool.QueryRow(ctx,
-			`SELECT full_name FROM heart_warrior_profiles WHERE guardian_id = $1`, userID,
-		).Scan(&fullName)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return &model.PairingStatus{Paired: false}, nil
+		if heartWarriorID == "" {
+			return nil, errors.New("heart_warrior_id wajib diisi")
 		}
+		linked, err := isHeartWarriorLinkedToGuardian(ctx, s.pool, userID, heartWarriorID)
+		if err != nil {
+			return nil, err
+		}
+		if !linked {
+			return nil, ErrNotLinkedToGuardian
+		}
+		var fullName string
+		err = s.pool.QueryRow(ctx,
+			`SELECT full_name FROM heart_warrior_profiles WHERE id = $1`, heartWarriorID,
+		).Scan(&fullName)
 		if err != nil {
 			return nil, err
 		}

@@ -17,16 +17,26 @@ import (
 // (AGENTS.md <medalert>). All schedules are Guardian-created; the HW only
 // confirms doses.
 type MedicationService struct {
-	pool *pgxpool.Pool
+	pool          *pgxpool.Pool
+	encryptionKey string
 }
 
-func NewMedicationService(pool *pgxpool.Pool) *MedicationService {
-	return &MedicationService{pool: pool}
+func NewMedicationService(pool *pgxpool.Pool, encryptionKey string) *MedicationService {
+	return &MedicationService{pool: pool, encryptionKey: encryptionKey}
 }
 
 const onTimeWindow = 30 * time.Minute
 
-const medScheduleColumns = `id, heart_warrior_id, medication_name, dose, times, meal_timing, COALESCE(fall_risk_level, 'none'), created_at`
+// medScheduleColumns builds the SELECT/RETURNING column list with
+// medication_name/dose decrypted via pgcrypto (NFR-05, migration 014).
+// keyParam is the positional placeholder (e.g. "$2") the caller must also
+// pass as a query argument.
+func medScheduleColumns(keyParam string) string {
+	return fmt.Sprintf(`id, heart_warrior_id,
+		pgp_sym_decrypt(medication_name, %s) AS medication_name,
+		pgp_sym_decrypt(dose, %s) AS dose,
+		times, meal_timing, COALESCE(fall_risk_level, 'none'), created_at`, keyParam, keyParam)
+}
 
 func scanMedSchedule(row pgx.Row) (*model.MedicationSchedule, error) {
 	var m model.MedicationSchedule
@@ -37,12 +47,22 @@ func scanMedSchedule(row pgx.Row) (*model.MedicationSchedule, error) {
 	return &m, nil
 }
 
-// CreateSchedule adds a medication schedule for the Guardian's linked HW.
-func (s *MedicationService) CreateSchedule(ctx context.Context, guardianUserID string, req *model.CreateMedicationScheduleRequest) (*model.MedicationSchedule, error) {
-	hwID, err := linkedHeartWarriorProfileID(ctx, s.pool, guardianUserID)
+// CreateSchedule adds a medication schedule for one of the Guardian's linked
+// HWs. heartWarriorID must be one of this Guardian's own linked HWs (a
+// Guardian may have up to MaxHeartWarriorsPerGuardian of them) — ownership is
+// checked before the schedule is created.
+func (s *MedicationService) CreateSchedule(ctx context.Context, guardianUserID, heartWarriorID string, req *model.CreateMedicationScheduleRequest) (*model.MedicationSchedule, error) {
+	if heartWarriorID == "" {
+		return nil, errors.New("heart_warrior_id wajib diisi")
+	}
+	linked, err := isHeartWarriorLinkedToGuardian(ctx, s.pool, guardianUserID, heartWarriorID)
 	if err != nil {
 		return nil, err
 	}
+	if !linked {
+		return nil, ErrNotLinkedToGuardian
+	}
+	hwID := heartWarriorID
 
 	fallRisk := req.FallRiskLevel
 	if fallRisk == "" {
@@ -51,22 +71,34 @@ func (s *MedicationService) CreateSchedule(ctx context.Context, guardianUserID s
 
 	m, err := scanMedSchedule(s.pool.QueryRow(ctx, `
 		INSERT INTO medication_schedules (heart_warrior_id, medication_name, dose, times, meal_timing, fall_risk_level)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING `+medScheduleColumns,
-		hwID, req.MedicationName, req.Dose, req.Times, req.MealTiming, fallRisk))
+		VALUES ($1, pgp_sym_encrypt($2, $7), pgp_sym_encrypt($3, $7), $4, $5, $6)
+		RETURNING `+medScheduleColumns("$7"),
+		hwID, req.MedicationName, req.Dose, req.Times, req.MealTiming, fallRisk, s.encryptionKey))
 	if err != nil {
 		return nil, fmt.Errorf("insert medication schedule: %w", err)
 	}
 	return m, nil
 }
 
-// GetSchedules lists schedules for the caller's HW (their own if a HW, the
-// linked HW if a Guardian).
-func (s *MedicationService) GetSchedules(ctx context.Context, userID, role string) ([]model.MedicationSchedule, error) {
+// GetSchedules lists schedules for the caller's own HW (HW role), or for one
+// HW linked to the calling Guardian (Guardian role — heartWarriorID is
+// required and ownership is checked).
+func (s *MedicationService) GetSchedules(ctx context.Context, userID, role, heartWarriorID string) ([]model.MedicationSchedule, error) {
 	var hwID string
 	var err error
 	if role == model.RoleGuardian {
-		hwID, err = linkedHeartWarriorProfileID(ctx, s.pool, userID)
+		if heartWarriorID == "" {
+			return nil, errors.New("heart_warrior_id wajib diisi")
+		}
+		var linked bool
+		linked, err = isHeartWarriorLinkedToGuardian(ctx, s.pool, userID, heartWarriorID)
+		if err != nil {
+			return nil, err
+		}
+		if !linked {
+			return nil, ErrNotLinkedToGuardian
+		}
+		hwID = heartWarriorID
 	} else {
 		hwID, err = heartWarriorProfileIDForUser(ctx, s.pool, userID)
 	}
@@ -75,7 +107,7 @@ func (s *MedicationService) GetSchedules(ctx context.Context, userID, role strin
 	}
 
 	rows, err := s.pool.Query(ctx,
-		`SELECT `+medScheduleColumns+` FROM medication_schedules WHERE heart_warrior_id = $1 ORDER BY created_at`, hwID)
+		`SELECT `+medScheduleColumns("$2")+` FROM medication_schedules WHERE heart_warrior_id = $1 ORDER BY created_at`, hwID, s.encryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("query medication schedules: %w", err)
 	}
@@ -155,11 +187,35 @@ func (s *MedicationService) RecordAdherence(ctx context.Context, hwUserID, sched
 // GetAdherenceInstruction implements the late-dose guidance: if more than half
 // the dosing interval remains before the next dose, take now; otherwise skip
 // and do not double up (AGENTS.md <medalert> "Late dose logic").
-func (s *MedicationService) GetAdherenceInstruction(ctx context.Context, scheduleID string) (*model.AdherenceInstruction, error) {
-	times, _, err := s.scheduleTimes(ctx, scheduleID)
+//
+// Ownership check: the caller's own HW (HW role), or the calling Guardian's
+// linked HW (Guardian role) — same scoping as GetSchedules/GetReport. Without
+// this, any authenticated caller could read another patient's dose
+// instructions by guessing scheduleID.
+func (s *MedicationService) GetAdherenceInstruction(ctx context.Context, userID, role, scheduleID string) (*model.AdherenceInstruction, error) {
+	times, ownerHWID, err := s.scheduleTimes(ctx, scheduleID)
 	if err != nil {
 		return nil, err
 	}
+
+	if role == model.RoleGuardian {
+		linked, err := isHeartWarriorLinkedToGuardian(ctx, s.pool, userID, ownerHWID)
+		if err != nil {
+			return nil, err
+		}
+		if !linked {
+			return nil, ErrNotLinkedToGuardian
+		}
+	} else {
+		hwProfileID, err := heartWarriorProfileIDForUser(ctx, s.pool, userID)
+		if err != nil {
+			return nil, err
+		}
+		if hwProfileID != ownerHWID {
+			return nil, errors.New("medication schedule does not belong to this heart warrior")
+		}
+	}
+
 	if len(times) == 0 {
 		return nil, errors.New("schedule has no dose times")
 	}
@@ -187,13 +243,26 @@ func (s *MedicationService) GetAdherenceInstruction(ctx context.Context, schedul
 	return instr, nil
 }
 
-// GetReport builds the date x medication adherence grid for the caller's HW.
-// period is "week" (default) or "month".
-func (s *MedicationService) GetReport(ctx context.Context, userID, role, period string) (*model.AdherenceReport, error) {
+// GetReport builds the date x medication adherence grid for the caller's own
+// HW (HW role), or for one HW linked to the calling Guardian (Guardian role —
+// heartWarriorID is required and ownership is checked). period is "week"
+// (default) or "month".
+func (s *MedicationService) GetReport(ctx context.Context, userID, role, heartWarriorID, period string) (*model.AdherenceReport, error) {
 	var hwID string
 	var err error
 	if role == model.RoleGuardian {
-		hwID, err = linkedHeartWarriorProfileID(ctx, s.pool, userID)
+		if heartWarriorID == "" {
+			return nil, errors.New("heart_warrior_id wajib diisi")
+		}
+		var linked bool
+		linked, err = isHeartWarriorLinkedToGuardian(ctx, s.pool, userID, heartWarriorID)
+		if err != nil {
+			return nil, err
+		}
+		if !linked {
+			return nil, ErrNotLinkedToGuardian
+		}
+		hwID = heartWarriorID
 	} else {
 		hwID, err = heartWarriorProfileIDForUser(ctx, s.pool, userID)
 	}
@@ -215,9 +284,12 @@ func (s *MedicationService) GetReport(ctx context.Context, userID, role, period 
 		Rows:        map[string]map[string]string{},
 	}
 
-	// Medication list.
+	// Medication list. ORDER BY must sort the DECRYPTED value — sorting by
+	// the raw encrypted bytes would give a meaningless order (NFR-05,
+	// migration 014).
 	medRows, err := s.pool.Query(ctx,
-		`SELECT DISTINCT medication_name FROM medication_schedules WHERE heart_warrior_id = $1 ORDER BY medication_name`, hwID)
+		`SELECT DISTINCT pgp_sym_decrypt(medication_name, $2) FROM medication_schedules
+		 WHERE heart_warrior_id = $1 ORDER BY 1`, hwID, s.encryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("query report medications: %w", err)
 	}
@@ -235,12 +307,14 @@ func (s *MedicationService) GetReport(ctx context.Context, userID, role, period 
 
 	// One status per (day, medication): the latest record in the window.
 	recRows, err := s.pool.Query(ctx, `
-		SELECT to_char(mar.scheduled_for, 'YYYY-MM-DD') AS d, ms.medication_name, mar.status
+		SELECT to_char(mar.scheduled_for, 'YYYY-MM-DD') AS d,
+		       pgp_sym_decrypt(ms.medication_name, $3) AS medication_name,
+		       mar.status
 		FROM medication_adherence_records mar
 		JOIN medication_schedules ms ON ms.id = mar.medication_schedule_id
 		WHERE ms.heart_warrior_id = $1 AND mar.scheduled_for >= $2
 		ORDER BY mar.recorded_at`,
-		hwID, start.AddDate(0, 0, 0))
+		hwID, start.AddDate(0, 0, 0), s.encryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("query report records: %w", err)
 	}

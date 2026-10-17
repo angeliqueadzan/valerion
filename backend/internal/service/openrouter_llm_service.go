@@ -16,6 +16,16 @@ type IntentResult struct {
 	Intent string `json:"intent"`
 }
 
+// Locked classifier parameters for the Bab 4 experiments: the eval
+// numbers only mean something while these stay fixed. Changing any of
+// them invalidates already-run experiments — and fails
+// TestLLMDeterminismLock. Strict schema + disabled reasoning are asserted
+// on the request payload in that test (structural, not constants).
+const (
+	llmTemperature = 0
+	llmMaxTokens   = 64
+)
+
 // OpenRouterLLMService calls the Vale Voice classifier model through
 // OpenRouter's OpenAI-compatible Chat Completions API. Model, temperature,
 // and response schema are fixed per AGENTS.md <llm-config> — do not change
@@ -45,6 +55,42 @@ Pengguna mungkin menggunakan campuran Bahasa Indonesia, Sunda, dan Jawa. Toleran
 
 Return HANYA JSON murni tanpa markdown wrapper, tanpa teks lain apapun.
 Format: {"intent": "DARURAT"}`
+
+// PatientContext carries the HW profile fields the classifier may use as
+// background: age + primary diagnosis only — no name (privacy minimal).
+// Nil-able throughout: a nil context, or nil/empty fields, yields the
+// static base prompt byte-for-byte, so callers without profile data
+// behave exactly as before.
+type PatientContext struct {
+	Age       *int
+	Diagnosis *string
+}
+
+// buildSystemPrompt appends the patient context block to the locked base
+// prompt. The base text above is never modified — only the suffix is new.
+func buildSystemPrompt(base string, pc *PatientContext) string {
+	if pc == nil {
+		return base
+	}
+	var b strings.Builder
+	b.WriteString(base)
+	wrote := false
+	if pc.Age != nil {
+		fmt.Fprintf(&b, "\n\nKonteks pasien — usia: %d tahun.", *pc.Age)
+		wrote = true
+	}
+	if pc.Diagnosis != nil && *pc.Diagnosis != "" {
+		if !wrote {
+			b.WriteString("\n\nKonteks pasien.")
+		}
+		fmt.Fprintf(&b, " Diagnosis utama: %s.", *pc.Diagnosis)
+		wrote = true
+	}
+	if wrote {
+		b.WriteString(" Gunakan konteks ini hanya sebagai latar; bila ragu antara GEJALA dan DARURAT, tetap pilih DARURAT.")
+	}
+	return b.String()
+}
 
 func NewOpenRouterLLMService(apiKey, baseURL, model string) *OpenRouterLLMService {
 	if baseURL == "" {
@@ -104,7 +150,7 @@ type openRouterResponse struct {
 	} `json:"error"`
 }
 
-func (s *OpenRouterLLMService) ClassifyIntent(ctx context.Context, userText string) (*IntentResult, error) {
+func (s *OpenRouterLLMService) ClassifyIntent(ctx context.Context, userText string, pc *PatientContext) (*IntentResult, error) {
 	if s.apiKey == "" {
 		return nil, fmt.Errorf("OpenRouter API key not configured")
 	}
@@ -112,11 +158,11 @@ func (s *OpenRouterLLMService) ClassifyIntent(ctx context.Context, userText stri
 	reqBody := openRouterRequest{
 		Model: s.model,
 		Messages: []openRouterMessage{
-			{Role: "system", Content: openRouterSystemPrompt},
+			{Role: "system", Content: buildSystemPrompt(openRouterSystemPrompt, pc)},
 			{Role: "user", Content: userText},
 		},
-		Temperature: 0,
-		MaxTokens:   64,
+		Temperature: llmTemperature,
+		MaxTokens:   llmMaxTokens,
 		ResponseFormat: openRouterRespFormat{
 			Type: "json_schema",
 			JSONSchema: openRouterJSONSpec{

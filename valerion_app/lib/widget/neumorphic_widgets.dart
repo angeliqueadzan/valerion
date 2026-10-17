@@ -2,13 +2,19 @@ import 'package:flutter/material.dart';
 
 import '../config/theme.dart';
 
-/// Full-width gradient CTA used across the recovered screens (pairing, health
-/// form, guardian pairing). A null [onPressed] renders it disabled.
+/// Full-width CTA used across the recovered screens (pairing, health
+/// form, guardian pairing). Flat [ValerionTheme.refTeal] fill matching the
+/// reference mockups (2026-10-09 reskin); API unchanged. A null [onPressed]
+/// renders it disabled.
 class PrimaryGradientButton extends StatelessWidget {
   final String label;
   final double radius;
   final double height;
   final VoidCallback? onPressed;
+
+  /// Fill color, default [ValerionTheme.refTeal]. Login passes
+  /// [ValerionTheme.otpBlue] for its darkened dusty-blue OTP button.
+  final Color color;
 
   const PrimaryGradientButton({
     super.key,
@@ -16,6 +22,7 @@ class PrimaryGradientButton extends StatelessWidget {
     this.radius = 16,
     this.height = 56,
     required this.onPressed,
+    this.color = ValerionTheme.refTeal,
   });
 
   @override
@@ -25,32 +32,25 @@ class PrimaryGradientButton extends StatelessWidget {
       button: true,
       enabled: enabled,
       label: label,
-      child: Opacity(
-        opacity: enabled ? 1 : 0.5,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onPressed,
-            borderRadius: BorderRadius.circular(radius),
-            child: Ink(
-              height: height,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(radius),
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [ValerionTheme.deepTealLight, ValerionTheme.deepTealDark],
-                ),
-              ),
-              child: Center(
-                child: Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                    letterSpacing: 0.5,
-                  ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(radius),
+          child: Ink(
+            height: height,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              color: enabled ? color : ValerionTheme.placeholder,
+            ),
+            child: Center(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                  letterSpacing: 0.5,
                 ),
               ),
             ),
@@ -108,7 +108,10 @@ class TactileTap extends StatelessWidget {
   }
 }
 
-/// Raised neumorphic tap target wrapping arbitrary [child] content.
+/// Raised flat tap target wrapping arbitrary [child] content. Name kept for
+/// call-site stability; the old neumorphic double-shadow is now the flat
+/// [ValerionTheme.softShadow], and the tap now gives Material ripple feedback
+/// (previously a bare GestureDetector with zero visual confirmation).
 class NeumorphicButton extends StatelessWidget {
   final VoidCallback? onTap;
   final double radius;
@@ -125,16 +128,20 @@ class NeumorphicButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: padding,
-        decoration: BoxDecoration(
-          color: ValerionTheme.white,
-          borderRadius: BorderRadius.circular(radius),
-          boxShadow: ValerionTheme.neumorphicShadow,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(radius),
+        child: Ink(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: ValerionTheme.white,
+            borderRadius: BorderRadius.circular(radius),
+            boxShadow: ValerionTheme.neumorphicShadow,
+          ),
+          child: child,
         ),
-        child: child,
       ),
     );
   }

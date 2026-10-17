@@ -2,6 +2,7 @@ package id.valerion.app
 
 import android.Manifest
 import android.app.Notification
+import android.app.PendingIntent
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -14,6 +15,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -91,6 +93,17 @@ class FallGuardService : Service(), SensorEventListener {
             stoppingIntentionally = true
         }
 
+        /// Symmetric counterpart to [attachEngine], called from
+        /// MainActivity.onDestroy(). sensorEventSink is private to this
+        /// class, so MainActivity could not null it directly — it was only
+        /// nulling flutterEngine, leaving a stale EventSink reference to a
+        /// destroyed engine (A4,
+        /// reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md).
+        internal fun detachEngine() {
+            flutterEngine = null
+            sensorEventSink = null
+        }
+
         /**
          * Encrypted store for the JWT + API base URL handed down by Dart.
          * The in-memory companion vars die with the process, but a
@@ -99,6 +112,27 @@ class FallGuardService : Service(), SensorEventListener {
          * persisted values so background GPS posts survive process death.
          * Cleared on explicit stop (logout).
          */
+        /**
+         * Foreground-service type bits the current runtime permissions allow,
+         * or null when the service must not start at all. On Android 14+
+         * startForeground() throws SecurityException if a declared type's
+         * runtime prerequisite is missing, so the type is derived from what
+         * is actually granted: location needs ACCESS_*_LOCATION, health needs
+         * ACTIVITY_RECOGNITION. Without location there is no valid type.
+         */
+        internal fun foregroundTypeMask(context: Context): Int? {
+            fun granted(p: String) =
+                ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+            val hasLocation = granted(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (!hasLocation) return null
+            var mask = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            if (granted(Manifest.permission.ACTIVITY_RECOGNITION)) {
+                mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+            }
+            return mask
+        }
+
         internal fun credentialPrefs(context: Context): SharedPreferences {
             val masterKey = MasterKey.Builder(context)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -146,6 +180,20 @@ class FallGuardService : Service(), SensorEventListener {
         super.onCreate()
         serviceRunning = true
 
+        // Restore the auth-failure backoff across a START_STICKY restart,
+        // same reasoning as authToken/apiBaseUrl above: without this, a
+        // process restart silently re-enables spamming a token the backend
+        // already rejected with 401/403 (A2,
+        // reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md).
+        if (lastAuthFailureAt == 0L) {
+            try {
+                lastAuthFailureAt = credentialPrefs(applicationContext)
+                    .getLong("last_auth_failure_at", 0L)
+            } catch (e: Exception) {
+                // Encrypted store unreadable — fall through with backoff off.
+            }
+        }
+
         createNotificationChannel()
 
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -153,6 +201,15 @@ class FallGuardService : Service(), SensorEventListener {
         gyroscope = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         powerManager = getSystemService(POWER_SERVICE) as PowerManager
 
+        // NOT given a timeout (A3 in the audit report proposed
+        // acquire(10*60*1000L) as a "safety net" — on review that is wrong:
+        // a timed acquire() self-releases after that duration even while
+        // the service is still legitimately running for hours, which would
+        // let the CPU sleep and degrade sensor delivery during normal long
+        // monitoring sessions. That regression is worse than the crash-leak
+        // scenario it was meant to guard against. Every known exit path
+        // already releases this explicitly (abortStart(), onDestroy()) —
+        // no timeout needed on top of that.
         wakeLock = powerManager.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
             "Valerion:FallGuardWakeLock"
@@ -160,17 +217,59 @@ class FallGuardService : Service(), SensorEventListener {
 
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
-            )
+            val mask = foregroundTypeMask(this)
+            if (mask == null) {
+                // Callers gate on foregroundTypeMask, so this is a permission
+                // revoked between the gate and onCreate. Fail closed.
+                abortStart()
+                return
+            }
+            try {
+                startForeground(NOTIFICATION_ID, notification, mask)
+            } catch (e: Exception) {
+                // Catches SecurityException, and on API 31+/34+ also
+                // ForegroundServiceStartNotAllowedException (IllegalStateException)
+                // and InvalidForegroundServiceTypeException (IllegalArgumentException)
+                // — both thrown when the OS restarts this service from a
+                // background context (onDestroy's START_STICKY restart) without
+                // the usual foreground-start exemption. Narrowly catching only
+                // SecurityException let those two escape uncaught, crashing the
+                // process — which onDestroy's restart logic would then relaunch
+                // into the exact same crash, an unbounded crash-restart loop
+                // that abortStart() exists specifically to prevent (A1,
+                // reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md).
+                abortStart()
+                return
+            }
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (e: Exception) {
+                // No declared type on this pre-Q overload, so none of the
+                // Q+/34+ exceptions above apply here — but leaving this path
+                // fully unguarded was itself the gap: any other OEM/ROM
+                // RuntimeException here would crash uncaught instead of
+                // failing closed the same way as the branch above.
+                abortStart()
+                return
+            }
         }
 
         registerSensors()
         startLocationUpdates()
+    }
+
+    /**
+     * startForeground() was not possible. Release what onCreate() acquired and
+     * stop without the restart in onDestroy(), which would loop on the same
+     * missing permission.
+     */
+    private fun abortStart() {
+        stoppingIntentionally = true
+        serviceRunning = false
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        stopSelf()
     }
 
     private fun createNotificationChannel() {
@@ -190,6 +289,20 @@ class FallGuardService : Service(), SensorEventListener {
     }
 
     private fun buildNotification(): Notification {
+        // FR-17 lock-screen quick action: one tap, no confirmation, same
+        // native path the home-screen widget uses (SosBroadcastReceiver) —
+        // deliberately available without unlocking (notification actions
+        // are tappable from the lock screen by default). This action only
+        // exists while FallGuard's own notification exists, i.e. while
+        // monitoring is active; accepted limitation, see
+        // reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md.
+        val sosIntent = Intent(this, SosBroadcastReceiver::class.java).apply {
+            action = SosBroadcastReceiver.ACTION_WIDGET_SOS
+        }
+        val sosPendingIntent = PendingIntent.getBroadcast(
+            this, 0, sosIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Valerion FallGuard Aktif")
             .setContentText("Memantau pergerakan Anda")
@@ -197,6 +310,7 @@ class FallGuardService : Service(), SensorEventListener {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)
             .setSilent(true)
+            .addAction(android.R.drawable.ic_menu_call, "SOS", sosPendingIntent)
             .build()
     }
 
@@ -220,6 +334,13 @@ class FallGuardService : Service(), SensorEventListener {
             // Permission revoked between the check and the call — nothing to do
             // but skip location; fall detection continues regardless.
         }
+    }
+
+    /** Battery 0..100, or null if the system reports no valid capacity. */
+    private fun batteryPercent(): Int? {
+        val bm = getSystemService(BATTERY_SERVICE) as? BatteryManager ?: return null
+        val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        return if (pct in 0..100) pct else null
     }
 
     private fun sendLocationToBackend(latitude: Double, longitude: Double) {
@@ -253,13 +374,29 @@ class FallGuardService : Service(), SensorEventListener {
                     readTimeout = 15_000
                     doOutput = true
                 }
+                // Battery rides along with the position; omitted (not 0) when
+                // unreadable so the backend keeps the last known value.
+                val battery = batteryPercent()
+                val body = if (battery != null) {
+                    "{\"latitude\":$latitude,\"longitude\":$longitude,\"battery_level\":$battery}"
+                } else {
+                    "{\"latitude\":$latitude,\"longitude\":$longitude}"
+                }
                 OutputStreamWriter(connection.outputStream).use { writer ->
-                    writer.write("{\"latitude\":$latitude,\"longitude\":$longitude}")
+                    writer.write(body)
                     writer.flush()
                 }
                 val code = connection.responseCode
                 if (code == 401 || code == 403) {
                     lastAuthFailureAt = System.currentTimeMillis()
+                    try {
+                        credentialPrefs(applicationContext).edit()
+                            .putLong("last_auth_failure_at", lastAuthFailureAt)
+                            .apply()
+                    } catch (e: Exception) {
+                        // Best-effort — in-memory backoff still works until
+                        // the next process restart, same as before this fix.
+                    }
                 }
             } catch (e: Exception) {
                 // Location updates are best-effort: a failed post must never
@@ -340,7 +477,9 @@ class FallGuardService : Service(), SensorEventListener {
 
         // Restart the service if the system killed it (FR-16), but not when the
         // user stopped it deliberately — otherwise stopService() can never win.
-        if (!stoppingIntentionally) {
+        val canRestart = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            foregroundTypeMask(this) != null
+        if (!stoppingIntentionally && canRestart) {
             val restartIntent = Intent(this, FallGuardService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(restartIntent)

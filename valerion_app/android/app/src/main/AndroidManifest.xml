@@ -20,7 +20,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
-    <uses-permission android:name="android.permission.BODY_SENSORS" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -57,13 +57,38 @@
           startForeground(..., FOREGROUND_SERVICE_TYPE_LOCATION or
           FOREGROUND_SERVICE_TYPE_HEALTH). The manifest token set below must be a
           superset of that: "location" (GPS) + "health" (motion sensors).
-          Runtime: BODY_SENSORS must be granted for the health type to be allowed.
+          Runtime: ACTIVITY_RECOGNITION must be granted for the health type to
+          be allowed (FallGuardService.foregroundTypeMask drops the health
+          bit when it is missing instead of crashing).
         -->
         <service
             android:name=".FallGuardService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="location|health" />
+
+        <!--
+          FR-17 SOS Widget: home-screen widget (SosWidgetProvider) and its
+          tap handler (SosBroadcastReceiver), shared by the lock-screen
+          notification action in FallGuardService. exported=true on the
+          widget provider is required — the launcher/home-screen process
+          (a different app) must be able to bind to it. The receiver itself
+          stays exported=false: it is only ever reached via an explicit
+          PendingIntent from within this app, never from outside.
+        -->
+        <receiver
+            android:name=".SosWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sos_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".SosBroadcastReceiver"
+            android:exported="false" />
 
         <!-- FCM: the firebase_messaging Flutter plugin's messaging service. -->
         <service
@@ -82,11 +107,14 @@
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@mipmap/ic_launcher" />
 
-        <!-- Google Maps (google_maps_flutter). Restrict this key to the
-             id.valerion.app package + release SHA-1 in Google Cloud Console. -->
+        <!-- Google Maps (google_maps_flutter). Key comes from
+             manifestPlaceholders MAPS_API_KEY (android/local.properties
+             for local dev, env var MAPS_API_KEY for CI). Restrict this key
+             to the id.valerion.app package + debug/release SHA-1 in
+             Google Cloud Console. -->
         <meta-data
             android:name="com.google.android.geo.API_KEY"
-            android:value="YOUR_MAPS_API_KEY" />
+            android:value="${MAPS_API_KEY}" />
 
         <!-- Flutter embedding v2. -->
         <meta-data

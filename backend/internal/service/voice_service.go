@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -17,13 +18,14 @@ import (
 // response template. The LLM never generates user-facing text
 // (AGENTS.md <vale-voice-scope>).
 type VoiceService struct {
-	pool         *pgxpool.Pool
-	llm          *OpenRouterLLMService
-	notification *NotificationService
+	pool                 *pgxpool.Pool
+	llm                  *OpenRouterLLMService
+	notification         *NotificationService
+	guardianNotification *GuardianNotificationService
 }
 
-func NewVoiceService(pool *pgxpool.Pool, llm *OpenRouterLLMService, notification *NotificationService) *VoiceService {
-	return &VoiceService{pool: pool, llm: llm, notification: notification}
+func NewVoiceService(pool *pgxpool.Pool, llm *OpenRouterLLMService, notification *NotificationService, guardianNotification *GuardianNotificationService) *VoiceService {
+	return &VoiceService{pool: pool, llm: llm, notification: notification, guardianNotification: guardianNotification}
 }
 
 // routerOutput is the static per-intent template table. Editing these strings
@@ -66,9 +68,9 @@ var intentRouterTable = map[string]routerOutput{
 // "It is not a production fallback"). The Flutter client's own retry counter
 // escalates to SOS after two failures.
 func (s *VoiceService) ProcessCommand(ctx context.Context, hwUserID, transcript string, consecutiveUnknown int) (*model.VoiceCommandResponse, error) {
-	log.Printf("[Vale Voice] STT transcript received: %q", transcript)
+	log.Printf("[Vale Voice] STT transcript received: %d chars", len(transcript))
 
-	result, err := s.llm.ClassifyIntent(ctx, transcript)
+	result, err := s.llm.ClassifyIntent(ctx, transcript, s.patientContext(ctx, hwUserID))
 	if err != nil {
 		log.Printf("[Vale Voice] LLM classification error: %v", err)
 		return nil, fmt.Errorf("intent classification failed: %w", err)
@@ -94,12 +96,20 @@ func (s *VoiceService) ProcessCommand(ctx context.Context, hwUserID, transcript 
 		resp.ShowSOS = true
 	}
 
-	// BANTUAN notifies the Guardian via FCM before the static reply.
+	// BANTUAN notifies the Guardian via FCM, AND via the persisted
+	// guardian_notifications feed (GET /guardian/notifications, already
+	// polled by the Guardian app). The FCM leg alone is not enough today:
+	// the Flutter client has no FCM registration code yet (docs/FCM_STATUS.md),
+	// so SendToUsers always finds zero registered devices in practice — this
+	// was F6 in reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md,
+	// resolved 2026-10-16. The notifications feed works independently of FCM.
 	if intent == model.IntentBantuan {
 		if guardianID, hwProfileID, gErr := s.hwGuardian(ctx, hwUserID); gErr == nil && guardianID != nil {
 			_ = s.notification.SendToUsers(ctx, []string{*guardianID},
 				"Permintaan Bantuan", "Heart Warrior Anda meminta untuk dihubungi.",
 				map[string]string{"type": "bantuan", "hw_id": hwProfileID}, "high")
+			s.guardianNotification.Create(ctx, hwProfileID, "bantuan",
+				"Permintaan Bantuan", "Heart Warrior Anda meminta untuk dihubungi.")
 		}
 	}
 
@@ -118,6 +128,33 @@ func (s *VoiceService) hwGuardian(ctx context.Context, hwUserID string) (*string
 		return nil, "", errors.New("heart warrior profile not found")
 	}
 	return guardianID, profileID, err
+}
+
+// patientContext loads the HW's age + primary diagnosis for the LLM system
+// prompt. Missing profile, missing fields, or any query error yields nil —
+// the classifier then falls back to the static base prompt (fail-safe: a
+// logging-stage lookup must never fail the voice request).
+func (s *VoiceService) patientContext(ctx context.Context, hwUserID string) *PatientContext {
+	var age sql.NullInt64
+	var diagnosis sql.NullString
+	if err := s.pool.QueryRow(ctx,
+		`SELECT age, primary_diagnosis FROM heart_warrior_profiles WHERE user_id = $1`, hwUserID,
+	).Scan(&age, &diagnosis); err != nil {
+		return nil
+	}
+	var pc PatientContext
+	if age.Valid {
+		a := int(age.Int64)
+		pc.Age = &a
+	}
+	if diagnosis.Valid && diagnosis.String != "" {
+		d := diagnosis.String
+		pc.Diagnosis = &d
+	}
+	if pc.Age == nil && pc.Diagnosis == nil {
+		return nil
+	}
+	return &pc
 }
 
 func (s *VoiceService) logCommand(ctx context.Context, hwUserID, transcript, intent, action string) {

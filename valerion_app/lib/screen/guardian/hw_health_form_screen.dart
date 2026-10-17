@@ -1,11 +1,25 @@
 import 'package:flutter/material.dart';
 import '../../config/theme.dart';
+import '../../model/heart_warrior_profile.dart';
 import '../../service/api_service.dart';
 import '../../widget/neumorphic_widgets.dart';
 
 class HwHealthFormScreen extends StatefulWidget {
+  final String heartWarriorId;
   final VoidCallback onSubmitted;
-  const HwHealthFormScreen({super.key, required this.onSubmitted});
+
+  /// When set, this is an edit of an already-paired HW's health data
+  /// (Guardian app "Edit Data Kesehatan") rather than the first-time form
+  /// shown right after pairing — all fields, including comorbidities and
+  /// allergies, are pre-filled from it.
+  final HeartWarriorProfile? existing;
+
+  const HwHealthFormScreen({
+    super.key,
+    required this.heartWarriorId,
+    required this.onSubmitted,
+    this.existing,
+  });
 
   @override
   State<HwHealthFormScreen> createState() => _HwHealthFormScreenState();
@@ -25,7 +39,7 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
     'Hipertensi',
     'Lainnya'
   ];
-  String _diagnosis = _diagnosisOptions.first;
+  late String _diagnosis;
 
   static const _comorbidOptions = [
     'Diabetes',
@@ -41,6 +55,34 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
 
   bool _submitting = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _diagnosis = _diagnosisOptions.first;
+    if (existing != null) {
+      _nameController.text = existing.fullName;
+      _ageController.text = existing.age?.toString() ?? '';
+      _addressController.text = existing.homeAddress ?? '';
+      if (existing.primaryDiagnosis != null &&
+          _diagnosisOptions.contains(existing.primaryDiagnosis)) {
+        _diagnosis = existing.primaryDiagnosis!;
+      }
+      _allergies.addAll(existing.allergies);
+      for (final c in existing.comorbidities) {
+        if (_comorbidOptions.contains(c)) {
+          _selectedComorbidities.add(c);
+        } else {
+          // Entered previously via the free-text "Lainnya" field — the UI
+          // only has one such field, so the last non-matching value wins
+          // if there were somehow more than one.
+          _selectedComorbidities.add('Lainnya');
+          _comorbidOtherController.text = c;
+        }
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -92,7 +134,7 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
     }
 
     try {
-      await _api.put('/heart-warrior/profile', {
+      await _api.put('/heart-warrior/profile?heart_warrior_id=${widget.heartWarriorId}', {
         'full_name': _nameController.text.trim(),
         'age': int.tryParse(_ageController.text.trim()) ?? 0,
         'primary_diagnosis': _diagnosis,
@@ -116,7 +158,10 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: ValerionTheme.softWhite,
-      appBar: AppBar(title: const Text('Data Kesehatan Heart Warrior')),
+      appBar: AppBar(
+          title: Text(widget.existing != null
+              ? 'Edit Data Kesehatan'
+              : 'Data Kesehatan Heart Warrior')),
       body: SafeArea(
         child: Column(
           children: [
@@ -297,7 +342,11 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
               child: PrimaryGradientButton(
-                label: _submitting ? 'MENYIMPAN...' : 'SIMPAN & LANJUTKAN',
+                label: _submitting
+                    ? 'MENYIMPAN...'
+                    : (widget.existing != null
+                        ? 'SIMPAN PERUBAHAN'
+                        : 'SIMPAN & LANJUTKAN'),
                 radius: 16,
                 height: 64,
                 onPressed: _submitting ? null : _submit,

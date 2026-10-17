@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:provider/provider.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../../config/theme.dart';
 import '../../model/voice_command.dart';
+import '../../provider/silent_mode_provider.dart';
 import '../../service/api_service.dart';
 import '../../service/connectivity_service.dart';
 
@@ -14,7 +17,14 @@ class ValeVoiceButton extends StatefulWidget {
   /// the real full-screen SOS countdown (see HeartWarriorHomeScreen).
   final void Function({String? subtitle})? onTriggerSOS;
 
-  const ValeVoiceButton({super.key, this.onTriggerSOS});
+  /// Called when Vale classifies GEJALA — the parent screen is expected to
+  /// confirm with the HW before actually raising the Yellow Alert (CLAUDE.md
+  /// L6: "Yellow Alert is voice-only (GEJALA intent + Heart Warrior
+  /// confirmation)"). [symptoms] is the raw transcript.
+  final void Function(String symptoms)? onTriggerYellowAlert;
+
+  const ValeVoiceButton(
+      {super.key, this.onTriggerSOS, this.onTriggerYellowAlert});
 
   @override
   State<ValeVoiceButton> createState() => _ValeVoiceButtonState();
@@ -24,6 +34,8 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
   final _api = ApiService();
   final _connectivity = ConnectivityService();
   final _speech = stt.SpeechToText();
+  final _tts = FlutterTts();
+  bool _ttsReady = false;
 
   bool _isListening = false;
   bool _isProcessing = false;
@@ -43,6 +55,33 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
     _connectivitySub = _connectivity.onConnectivityChanged.listen((online) {
       if (mounted) setState(() => _isOffline = !online);
     });
+    _initTts();
+  }
+
+  /// Vale speaks her response (the intent card's message) so a low-vision or
+  /// non-reading HW still gets feedback, not just text. Gated on Silent Mode
+  /// at speak time (CLAUDE.md <silent-mode>: it mutes Vale Voice audio, never
+  /// the SOS alarm — unaffected here, this never touches FallAlarmService).
+  Future<void> _initTts() async {
+    try {
+      await _tts.setLanguage('id-ID');
+      await _tts.setSpeechRate(0.45); // slower than default — elderly users.
+      await _tts.setVolume(1.0);
+      _ttsReady = true;
+    } catch (e) {
+      debugPrint('[ValeVoice] TTS init failed: $e');
+    }
+  }
+
+  Future<void> _speak(String text) async {
+    if (!_ttsReady || text.isEmpty || !mounted) return;
+    if (context.read<SilentModeProvider>().isSilentMode) return;
+    try {
+      await _tts.stop();
+      await _tts.speak(text);
+    } catch (e) {
+      debugPrint('[ValeVoice] TTS speak failed: $e');
+    }
   }
 
   Future<void> _checkConnectivity() async {
@@ -207,17 +246,25 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
         'consecutive_unknown': _consecutiveUnknown,
       });
       _response = VoiceCommandResponse.fromJson(resp);
+      unawaited(_speak(_response!.message));
 
       if (_response!.isDARURAT) {
         _triggerSOS();
       } else if (_response!.isOBAT) {
         _navigateToMedication();
+      } else if (_response!.isGEJALA) {
+        _consecutiveUnknown = 0;
+        _triggerYellowAlert(transcript);
       } else if (_response!.isTIDAK_DIKENAL) {
         _consecutiveUnknown++;
         if (_consecutiveUnknown >= 2) {
           _triggerSOS();
         }
       } else {
+        // BANTUAN lands here — the backend already notifies the Guardian
+        // server-side (voice_service.go) regardless of what the client does
+        // with the response; the spoken message above is the HW-facing
+        // confirmation. Nothing further to do client-side.
         _consecutiveUnknown = 0;
       }
     } catch (e) {
@@ -228,6 +275,7 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
         message: 'Gagal memproses perintah.',
         showSOS: _consecutiveUnknown >= 2,
       );
+      unawaited(_speak(_response!.message));
       if (_consecutiveUnknown >= 2) {
         _triggerSOS();
       }
@@ -244,6 +292,11 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
     }
   }
 
+  void _triggerYellowAlert(String symptoms) {
+    Navigator.pop(context);
+    widget.onTriggerYellowAlert?.call(symptoms);
+  }
+
   void _navigateToMedication() {
     _consecutiveUnknown = 0;
     Navigator.pop(context);
@@ -254,6 +307,7 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
     _listenTimeoutTimer?.cancel();
     _connectivitySub?.cancel();
     _speech.stop();
+    _tts.stop();
     super.dispose();
   }
 
@@ -345,7 +399,7 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
                 'Peringatan: ${2 - _consecutiveUnknown} percobaan tersisa sebelum SOS otomatis',
                 style: const TextStyle(
                     fontSize: 14,
-                    color: ValerionTheme.warningYellow,
+                    color: ValerionTheme.darkText,
                     fontWeight: FontWeight.w500),
               ),
             ),

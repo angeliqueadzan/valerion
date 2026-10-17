@@ -8,9 +8,12 @@ import '../../provider/auth_provider.dart';
 import '../../provider/emergency_provider.dart';
 import '../../provider/fall_guard_provider.dart';
 import '../../provider/silent_mode_provider.dart';
+import '../../service/api_service.dart';
 import '../../service/fall_alarm_service.dart';
 import '../../service/fall_guard_permissions.dart';
+import '../../service/fcm_service.dart';
 import '../../widget/neumorphic_widgets.dart';
+import 'hw_profile_screen.dart';
 import 'medication_screen.dart';
 import 'voice_button.dart';
 
@@ -32,6 +35,10 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     with WidgetsBindingObserver {
   bool _sendingSos = false;
   bool _fallSosSent = false;
+
+  /// 0 = Beranda (SOS/Vale/Obat), 1 = Profil. Mirrors
+  /// screen/guardian/dashboard_screen.dart's IndexedStack + bottom nav shape.
+  int _tabIndex = 0;
 
   /// True when a FallGuard-critical permission (background location/sensors)
   /// is missing — e.g. revoked later in Settings or killed by the OEM's
@@ -60,6 +67,9 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
       if (token.isNotEmpty) {
         await _fallGuard.start(authToken: token);
       }
+      // Re-registers on every open, not just first login — the token can
+      // rotate; backend UPDATE is idempotent (docs/FCM_STATUS.md item 3).
+      await FcmService(ApiService()).initialize();
     });
   }
 
@@ -102,7 +112,14 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     }
   }
 
-  Future<({double lat, double lng, double? acc})> _currentPosition() async {
+  /// A fresh GPS fix can take a long time or never arrive (indoors, weak
+  /// signal) — without a time limit this hangs the SOS button forever on the
+  /// DARURAT path. 10s ceiling, then fall back to the last known fix; if
+  /// even that is unavailable, return null lat/lng rather than a (0,0)
+  /// placeholder that would misrepresent the patient's position to the
+  /// Guardian (see reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md,
+  /// item B3 — the backend now accepts and honestly stores a GPS-less SOS).
+  Future<({double? lat, double? lng, double? acc})> _currentPosition() async {
     try {
       final perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
@@ -110,10 +127,19 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
       }
       final p = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 10),
       );
       return (lat: p.latitude, lng: p.longitude, acc: p.accuracy);
     } catch (_) {
-      return (lat: 0.0, lng: 0.0, acc: null);
+      try {
+        final last = await Geolocator.getLastKnownPosition();
+        if (last != null) {
+          return (lat: last.latitude, lng: last.longitude, acc: last.accuracy);
+        }
+      } catch (_) {
+        // Fall through — no fix available at all.
+      }
+      return (lat: null, lng: null, acc: null);
     }
   }
 
@@ -122,13 +148,12 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     if (_sendingSos) return false;
     setState(() => _sendingSos = true);
     final pos = await _currentPosition();
-    final delivered =
-        await context.read<EmergencyProvider>().triggerSOS(
-              pos.lat,
-              pos.lng,
-              accuracy: pos.acc,
-              source: source,
-            );
+    final delivered = await context.read<EmergencyProvider>().triggerSOS(
+          pos.lat,
+          pos.lng,
+          accuracy: pos.acc,
+          source: source,
+        );
     if (!mounted) return delivered;
     setState(() => _sendingSos = false);
     ScaffoldMessenger.of(context).showSnackBar(
@@ -158,6 +183,56 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     }
   }
 
+  /// GEJALA/Yellow Alert confirmation step (CLAUDE.md L6: confirmation
+  /// before any alert is raised, never auto-raised). No countdown/
+  /// auto-escalation here unlike SOS — this is deliberately calm, not
+  /// urgent. Shared by both trigger paths (FR-18 requires both): voice
+  /// (Vale Voice GEJALA classification, [symptoms] = raw transcript) and
+  /// the manual button (fixed [symptoms] label, no transcript to quote).
+  Future<void> _confirmAndSendYellowAlert(String symptoms,
+      {String triggerSource = 'voice'}) async {
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Beri Tahu Guardian?'),
+        content: Text(triggerSource == 'voice'
+            ? 'Vale mendengar: "$symptoms". '
+                'Beri tahu Guardian Anda sekarang?'
+            : 'Laporkan gejala pra-sinkop (lemas/pusing) ke Guardian Anda sekarang?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('TIDAK', style: TextStyle(fontSize: 16)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: ValerionTheme.deepTeal,
+                foregroundColor: Colors.white),
+            child: const Text('YA, BERI TAHU', style: TextStyle(fontSize: 16)),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true) return;
+
+    final pos = await _currentPosition();
+    final delivered = await context.read<EmergencyProvider>().triggerYellowAlert(
+          pos.lat,
+          pos.lng,
+          triggerSource: triggerSource,
+          symptoms: symptoms,
+        );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(delivered
+            ? 'Guardian sudah diberi tahu.'
+            : 'Gagal mengirim. Periksa koneksi lalu coba lagi.'),
+      ),
+    );
+  }
+
   void _openVale() {
     showModalBottomSheet(
       context: context,
@@ -166,6 +241,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
       builder: (_) => ValeVoiceButton(
         onTriggerSOS: ({String? subtitle}) =>
             _sendSos(source: 'sos_auto_voice', subtitle: subtitle),
+        onTriggerYellowAlert: _confirmAndSendYellowAlert,
       ),
     );
   }
@@ -221,8 +297,9 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   /// Banner for SOS payloads that never reached the server (offline at press
   /// time). Sending stays a deliberate HW tap — never automatic.
   Widget _pendingSosBanner() {
-    final pending =
-        context.watch<EmergencyProvider>().pendingSos.length;
+    final emergency = context.watch<EmergencyProvider>();
+    final pending = emergency.pendingSos.length;
+    final flushing = emergency.flushingPendingSos;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
@@ -243,27 +320,33 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
             ),
           ),
           TextButton(
-            onPressed: () async {
-              final drained = await context
-                  .read<EmergencyProvider>()
-                  .flushPendingSos();
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(drained
-                      ? 'SOS tertunda terkirim ke Guardian.'
-                      : 'Masih gagal — periksa koneksi lalu coba lagi.'),
-                  backgroundColor: drained
-                      ? ValerionTheme.coralRed
-                      : Colors.orange.shade800,
-                ),
-              );
-            },
-            child: const Text('KIRIM'),
+            // Guarded by flushingPendingSos (provider-side re-entrancy
+            // guard, F4 in the audit report) — disabled here too so a
+            // double-tap doesn't even attempt a second overlapping flush.
+            onPressed: flushing
+                ? null
+                : () async {
+                    final drained = await context
+                        .read<EmergencyProvider>()
+                        .flushPendingSos();
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(drained
+                            ? 'SOS tertunda terkirim ke Guardian.'
+                            : 'Masih gagal — periksa koneksi lalu coba lagi.'),
+                        backgroundColor: drained
+                            ? ValerionTheme.coralRed
+                            : Colors.orange.shade800,
+                      ),
+                    );
+                  },
+            child: Text(flushing ? 'MENGIRIM...' : 'KIRIM'),
           ),
           TextButton(
-            onPressed: () =>
-                context.read<EmergencyProvider>().clearPendingSos(),
+            onPressed: flushing
+                ? null
+                : () => context.read<EmergencyProvider>().clearPendingSos(),
             child: const Text('HAPUS'),
           ),
         ],
@@ -280,6 +363,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     if (fall.fallSuspected) {
       return _FallCountdownOverlay(
         countdown: fall.countdown,
+        sosDispatched: fall.sosDispatched,
         onCancel: () => context.read<FallGuardProvider>().cancelCountdown(),
         // Same path as an unacknowledged countdown expiry; _handleFallExpiry's
         // guard + the provider's _sosDispatched flag prevent a double send.
@@ -289,108 +373,315 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
 
     return Scaffold(
       backgroundColor: ValerionTheme.softWhite,
-      appBar: AppBar(
-        title: const Text('Valerion'),
-        actions: [
-          IconButton(
-            iconSize: 28,
-            tooltip: silent.isSilentMode
-                ? 'Mode Senyap aktif'
-                : 'Mode Senyap nonaktif',
-            icon:
-                Icon(silent.isSilentMode ? Icons.volume_off : Icons.volume_up),
-            onPressed: () => context.read<SilentModeProvider>().toggle(),
-          ),
-        ],
-      ),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            children: [
-              if (_permBanner) _permissionBanner(),
-              if (context.watch<EmergencyProvider>().hasPendingSos)
-                _pendingSosBanner(),
-              const SizedBox(height: 8),
-              const Text(
-                'Tekan tombol besar jika Anda butuh bantuan darurat',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 18, color: ValerionTheme.darkText),
+        child: Column(
+          children: [
+            Expanded(
+              child: IndexedStack(
+                index: _tabIndex,
+                children: [
+                  _buildHomeTab(context, silent),
+                  HeartWarriorProfileScreen(onLoggedOut: widget.onLoggedOut),
+                ],
               ),
-              const SizedBox(height: 24),
-              Expanded(
-                child: Center(
-                  child: Semantics(
-                    button: true,
-                    label: 'Tombol SOS darurat',
-                    child: TactileTap(
-                      onTap: _sendingSos ? null : _confirmAndSendSos,
-                      onLongPress: _sendingSos ? null : _sendSos,
-                      customBorder: const CircleBorder(),
-                      child: Ink(
-                        width: 220,
-                        height: 220,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              ValerionTheme.coralRedLight,
-                              ValerionTheme.coralRedDark
+            ),
+            _buildBottomNav(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Beranda tab: greeting header + SOS/Vale/Obat content, matching the
+  /// reference mockup (white bg, teal action cards, battery pill, Profil Saya
+  /// card, Vale footer). The SOS control keeps its Ø220 size, gradients and
+  /// confirm/long-press flow — only its inner label gains the heart icon and
+  /// "DARURAT" line from the mockup.
+  Widget _buildHomeTab(BuildContext context, SilentModeProvider silent) {
+    final battery = context.watch<EmergencyProvider>().batteryLevel;
+    return Column(
+      children: [
+        _buildGreetingHeader(context, silent, battery),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+            child: Column(
+              children: [
+                if (_permBanner) _permissionBanner(),
+                if (context.watch<EmergencyProvider>().hasPendingSos)
+                  _pendingSosBanner(),
+                Expanded(
+                  child: Center(
+                    child: Semantics(
+                      button: true,
+                      label: 'Tombol SOS darurat',
+                      child: TactileTap(
+                        onTap: _sendingSos ? null : _confirmAndSendSos,
+                        onLongPress: _sendingSos ? null : _sendSos,
+                        customBorder: const CircleBorder(),
+                        child: Ink(
+                          width: 220,
+                          height: 220,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                ValerionTheme.refCoralLight,
+                                ValerionTheme.refCoralDeep,
+                              ],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                  color: Color(0x55E5484D),
+                                  blurRadius: 32,
+                                  spreadRadius: 8),
                             ],
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                                color: Color(0x55E5484D),
-                                blurRadius: 32,
-                                spreadRadius: 8),
-                          ],
-                        ),
-                        child: Center(
-                          child: _sendingSos
-                              ? const CircularProgressIndicator(
-                                  color: Colors.white)
-                              : const Text(
-                                  'SOS',
-                                  style: TextStyle(
-                                    fontSize: 56,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
-                                    letterSpacing: 4,
+                          child: Center(
+                            child: _sendingSos
+                                ? const CircularProgressIndicator(
+                                    color: Colors.white)
+                                : const Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.favorite,
+                                          color: Colors.white, size: 56),
+                                      SizedBox(height: 4),
+                                      Text(
+                                        'SOS',
+                                        style: TextStyle(
+                                          fontSize: 40,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.white,
+                                          letterSpacing: 2,
+                                        ),
+                                      ),
+                                      Text(
+                                        'DARURAT',
+                                        style: TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.white,
+                                          letterSpacing: 2,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: _BigActionButton(
-                      icon: Icons.mic,
-                      label: 'Vale Voice',
-                      color: ValerionTheme.deepTeal,
-                      onTap: _openVale,
-                    ),
+                const Text(
+                  'TEKAN 3 DETIK',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 1.5,
+                    color: ValerionTheme.mutedText,
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: _BigActionButton(
-                      icon: Icons.medication,
-                      label: 'Obat Saya',
-                      color: ValerionTheme.sageGreen,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                            builder: (_) => const MedicationScreen()),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _BigActionButton(
+                        icon: Icons.medication,
+                        label: 'Cek Obat',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => const MedicationScreen()),
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: _BigActionButton(
+                        icon: Icons.mic,
+                        label: 'Suara Vale',
+                        onTap: _openVale,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                // Separate row, not squeezed into the one above — FR-18
+                // requires a manual Yellow Alert button in addition to the
+                // voice path; adding a 3rd column there would shrink all
+                // three buttons below the NFR-04 touch-target comfort zone.
+                SizedBox(
+                  width: double.infinity,
+                  child: _BigActionButton(
+                    icon: Icons.sick_outlined,
+                    label: 'Lapor Gejala',
+                    onTap: () => _confirmAndSendYellowAlert(
+                      'Melaporkan gejala pra-sinkop (lemas/pusing) via tombol',
+                      triggerSource: 'button',
+                    ),
                   ),
-                ],
+                ),
+                const SizedBox(height: 12),
+                _ProfileCard(
+                  onTap: () => setState(() => _tabIndex = 1),
+                ),
+                const SizedBox(height: 12),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.volume_up,
+                        color: ValerionTheme.sageGreen, size: 20),
+                    SizedBox(width: 8),
+                    Text(
+                      'Vale siap membantu Anda',
+                      style: TextStyle(
+                          fontSize: 15, color: ValerionTheme.mutedText),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// White greeting header from the mockup: "Selamat Datang" + "Halo" on the
+  /// left, battery pill + silent-mode toggle on the right. No HW display name
+  /// is available client-side (User model carries no fullName), so the
+  /// greeting stays name-less — documented deviation from "Halo, Pak Budi".
+  Widget _buildGreetingHeader(
+      BuildContext context, SilentModeProvider silent, int battery) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+      color: ValerionTheme.white,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Selamat Datang',
+                  style: TextStyle(
+                      fontSize: 16, color: ValerionTheme.mutedText)),
+              Text('Halo',
+                  style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                      color: ValerionTheme.darkText)),
+            ],
+          ),
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: ValerionTheme.white,
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: ValerionTheme.softShadow,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.battery_std,
+                        color: ValerionTheme.sageGreen, size: 20),
+                    const SizedBox(width: 6),
+                    Text(battery > 0 ? '$battery%' : '-',
+                        style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: ValerionTheme.darkText)),
+                  ],
+                ),
               ),
+              IconButton(
+                iconSize: 28,
+                color: ValerionTheme.refTeal,
+                tooltip: silent.isSilentMode
+                    ? 'Mode Senyap aktif'
+                    : 'Mode Senyap nonaktif',
+                icon: Icon(
+                    silent.isSilentMode ? Icons.volume_off : Icons.volume_up),
+                onPressed: () => context.read<SilentModeProvider>().toggle(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBottomNav() {
+    return Container(
+      decoration: BoxDecoration(
+        color: ValerionTheme.white,
+        border: Border(top: BorderSide(color: ValerionTheme.border)),
+      ),
+      padding: const EdgeInsets.only(bottom: 24, top: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _HwNavItem(
+            icon: Icons.home,
+            label: 'Beranda',
+            isActive: _tabIndex == 0,
+            onTap: () => setState(() => _tabIndex = 0),
+          ),
+          _HwNavItem(
+            icon: Icons.person,
+            label: 'Profil',
+            isActive: _tabIndex == 1,
+            onTap: () => setState(() => _tabIndex = 1),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HwNavItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  const _HwNavItem(
+      {required this.icon,
+      required this.label,
+      required this.isActive,
+      required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 88, minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon,
+                  color: isActive
+                      ? ValerionTheme.deepTeal
+                      : ValerionTheme.mutedText,
+                  size: 26),
+              const SizedBox(height: 4),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: isActive
+                          ? ValerionTheme.deepTeal
+                          : ValerionTheme.mutedText)),
             ],
           ),
         ),
@@ -399,17 +690,14 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   }
 }
 
+/// Filled teal action card from the mockup: white icon on a translucent
+/// circle + white bold label. Tactile size kept (>=96px tall).
 class _BigActionButton extends StatelessWidget {
-
   final IconData icon;
   final String label;
-  final Color color;
   final VoidCallback onTap;
   const _BigActionButton(
-      {required this.icon,
-      required this.label,
-      required this.color,
-      required this.onTap});
+      {required this.icon, required this.label, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -417,22 +705,74 @@ class _BigActionButton extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(20),
       child: Ink(
-        height: 96,
+        height: 112,
         decoration: BoxDecoration(
-          color: ValerionTheme.white,
+          color: ValerionTheme.refTeal,
           borderRadius: BorderRadius.circular(20),
-          boxShadow: ValerionTheme.neumorphicShadow,
+          boxShadow: ValerionTheme.softShadow,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 32),
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.2),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: Colors.white, size: 30),
+            ),
             const SizedBox(height: 6),
             Text(label,
                 style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: ValerionTheme.darkText)),
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// White "Profil Saya" card from the mockup; switches to the Profil tab.
+class _ProfileCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _ProfileCard({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return TactileTap(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Ink(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        decoration: BoxDecoration(
+          color: ValerionTheme.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: ValerionTheme.softShadow,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: ValerionTheme.refTeal.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.person,
+                  color: ValerionTheme.refTeal, size: 26),
+            ),
+            const SizedBox(width: 12),
+            const Text('Profil Saya',
+                style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: ValerionTheme.refTeal)),
           ],
         ),
       ),
@@ -514,11 +854,13 @@ class _CountdownDialogState extends State<_CountdownDialog> {
 /// firing regardless of Silent Mode via the ALARM audio stream.
 class _FallCountdownOverlay extends StatefulWidget {
   final int countdown;
+  final bool sosDispatched;
   final VoidCallback onCancel;
   final Future<void> Function() onSendNow;
 
   const _FallCountdownOverlay({
     required this.countdown,
+    required this.sosDispatched,
     required this.onCancel,
     required this.onSendNow,
   });
@@ -559,30 +901,47 @@ class _FallCountdownOverlayState extends State<_FallCountdownOverlay> {
                       fontWeight: FontWeight.bold,
                       color: Colors.white)),
               const SizedBox(height: 8),
-              Text('Mengirim SOS dalam ${widget.countdown} detik',
+              Text(
+                  widget.sosDispatched
+                      ? 'Mengirim SOS ke Guardian...'
+                      : 'Mengirim SOS dalam ${widget.countdown} detik',
                   style: const TextStyle(fontSize: 22, color: Colors.white)),
               const SizedBox(height: 40),
+              // Once sosDispatched flips true, the SOS can no longer be
+              // stopped (FallGuardProvider.cancelCountdown no-ops by then —
+              // see F2, reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md).
+              // Disabled here instead of hidden so the HW sees *why* nothing
+              // happens if they still tap it, rather than a dead control.
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: widget.onCancel,
+                  onPressed: widget.sosDispatched ? null : widget.onCancel,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.white,
+                    disabledBackgroundColor:
+                        Colors.white.withValues(alpha: 0.4),
                     foregroundColor: ValerionTheme.coralRed,
+                    disabledForegroundColor:
+                        ValerionTheme.coralRed.withValues(alpha: 0.6),
                     padding: const EdgeInsets.symmetric(vertical: 20),
                   ),
-                  child: const Text('SAYA BAIK-BAIK SAJA',
-                      style:
-                          TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                  child: Text(
+                      widget.sosDispatched
+                          ? 'SOS SEDANG TERKIRIM'
+                          : 'SAYA BAIK-BAIK SAJA',
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.bold)),
                 ),
               ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
-                  onPressed: widget.onSendNow,
+                  onPressed: widget.sosDispatched ? null : widget.onSendNow,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
+                    disabledForegroundColor:
+                        Colors.white.withValues(alpha: 0.5),
                     side: const BorderSide(color: Colors.white),
                     padding: const EdgeInsets.symmetric(vertical: 20),
                   ),

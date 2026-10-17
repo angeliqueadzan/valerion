@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -31,6 +33,23 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         multiDexEnabled = true
+
+        // Google Maps API key: local dev reads android/local.properties
+        // (gitignored, key `MAPS_API_KEY`); CI/release reads env var
+        // MAPS_API_KEY. Empty fallback keeps the build working — map tiles
+        // just render gray until a valid key is supplied. Never hardcode
+        // the real key here.
+        val mapsApiKey: String = try {
+            val props = Properties()
+            val f = rootProject.file("local.properties")
+            if (f.exists()) f.inputStream().use { props.load(it) }
+            props.getProperty("MAPS_API_KEY")
+                ?: System.getenv("MAPS_API_KEY")
+                ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
     }
 
     buildTypes {

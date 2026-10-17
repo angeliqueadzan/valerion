@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../model/medication.dart';
 import '../../provider/medication_provider.dart';
+import 'medication_reminder_overlay.dart';
 
 /// Heart Warrior medication view. The HW can ONLY confirm doses — there is no
 /// add/edit UI here; all schedules are created by the Guardian
@@ -16,12 +17,53 @@ class MedicationScreen extends StatefulWidget {
 }
 
 class _MedicationScreenState extends State<MedicationScreen> {
+  /// Local-only reminder trigger (no FCM yet — docs/FCM_STATUS.md). Shown at
+  /// most once per screen lifetime: a schedule due within ±60 min wins,
+  /// otherwise the first schedule of the day. LEWATI/NANTI only dismisses.
+  static const _reminderWindow = Duration(minutes: 60);
+  bool _reminderShown = false;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => context.read<MedicationProvider>().fetchSchedules(),
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final provider = context.read<MedicationProvider>();
+      await provider.fetchSchedules();
+      if (!mounted || _reminderShown) return;
+      final due = _findDueSchedule(provider.schedules);
+      if (due == null) return;
+      _reminderShown = true;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => MedicationReminderOverlay(
+            schedule: due,
+            onTaken: () {
+              Navigator.of(context).pop();
+              _confirmDose(due);
+            },
+            onSnooze: () => Navigator.of(context).pop(),
+          ),
+        ),
+      );
+    });
+  }
+
+  /// O(n) over today's schedules (n is tiny — a handful of daily doses).
+  MedicationSchedule? _findDueSchedule(List<MedicationSchedule> schedules) {
+    if (schedules.isEmpty) return null;
+    final now = DateTime.now();
+    for (final s in schedules) {
+      for (final t in s.times) {
+        final parts = t.split(':');
+        if (parts.length != 2) continue;
+        final h = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        if (h == null || m == null) continue;
+        final doseTime = DateTime(now.year, now.month, now.day, h, m);
+        if ((now.difference(doseTime).abs()) <= _reminderWindow) return s;
+      }
+    }
+    return schedules.first;
   }
 
   Future<void> _confirmDose(MedicationSchedule s) async {

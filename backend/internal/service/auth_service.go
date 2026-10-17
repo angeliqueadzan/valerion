@@ -22,18 +22,20 @@ type Claims struct {
 }
 
 type AuthService struct {
-	pool         *pgxpool.Pool
-	firebaseAuth *auth.Client // nil in dev mode
-	jwtSecret    []byte
-	jwtExpiry    time.Duration
+	pool          *pgxpool.Pool
+	firebaseAuth  *auth.Client // nil in dev mode
+	jwtSecret     []byte
+	jwtExpiry     time.Duration
+	encryptionKey string
 }
 
-func NewAuthService(pool *pgxpool.Pool, firebaseAuth *auth.Client, jwtSecret string, jwtExpiryHours int) *AuthService {
+func NewAuthService(pool *pgxpool.Pool, firebaseAuth *auth.Client, jwtSecret string, jwtExpiryHours int, encryptionKey string) *AuthService {
 	return &AuthService{
-		pool:         pool,
-		firebaseAuth: firebaseAuth,
-		jwtSecret:    []byte(jwtSecret),
-		jwtExpiry:    time.Duration(jwtExpiryHours) * time.Hour,
+		pool:          pool,
+		firebaseAuth:  firebaseAuth,
+		jwtSecret:     []byte(jwtSecret),
+		jwtExpiry:     time.Duration(jwtExpiryHours) * time.Hour,
+		encryptionKey: encryptionKey,
 	}
 }
 
@@ -111,10 +113,16 @@ func (s *AuthService) SelectRole(ctx context.Context, userID, role string) (*mod
 
 	switch role {
 	case model.RoleHeartWarrior:
+		// comorbidities/allergies are NOT NULL with no DB-level default
+		// since migration 014 (NFR-05) — a DEFAULT expression can't call
+		// current_setting('valerion.encryption_key'), that GUC only exists
+		// in the one-off migration session, never in the app's normal
+		// connections. Insert an explicit encrypted empty array instead,
+		// same reasoning as ProfileService.CreateHeartWarriorProfile.
 		if _, err := s.pool.Exec(ctx, `
-			INSERT INTO heart_warrior_profiles (user_id, full_name)
-			VALUES ($1, $2)
-			ON CONFLICT (user_id) DO NOTHING`, u.ID, u.PhoneNumber); err != nil {
+			INSERT INTO heart_warrior_profiles (user_id, full_name, comorbidities, allergies)
+			VALUES ($1, $2, pgp_sym_encrypt('[]', $3), pgp_sym_encrypt('[]', $3))
+			ON CONFLICT (user_id) DO NOTHING`, u.ID, u.PhoneNumber, s.encryptionKey); err != nil {
 			return nil, fmt.Errorf("ensure heart warrior profile: %w", err)
 		}
 	case model.RoleGuardian:

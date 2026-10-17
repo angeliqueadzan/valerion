@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,6 +24,17 @@ func NewEmergencyService(pool *pgxpool.Pool, notification *NotificationService) 
 }
 
 const emergencyAlertColumns = `id, heart_warrior_id, alert_type, alert_level, latitude, longitude, status, COALESCE(symptom_reported, ''), COALESCE(battery_level, 0), created_at`
+
+// formatCoord renders a nullable coordinate for the FCM data payload (string
+// values only). Empty string when absent — the Guardian-side FCM handler
+// (not yet implemented, see docs/FCM_STATUS.md) must treat "" as "no
+// location available", not parse it as 0.
+func formatCoord(v *float64) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*v, 'f', 6, 64)
+}
 
 func scanEmergencyAlert(row pgx.Row) (*model.EmergencyAlert, error) {
 	var a model.EmergencyAlert
@@ -101,8 +113,8 @@ func (s *EmergencyService) TriggerSOS(ctx context.Context, hwUserID string, req 
 			map[string]string{
 				"type":          "sos",
 				"alert_id":      alert.ID,
-				"latitude":      strconv.FormatFloat(req.Latitude, 'f', 6, 64),
-				"longitude":     strconv.FormatFloat(req.Longitude, 'f', 6, 64),
+				"latitude":      formatCoord(req.Latitude),
+				"longitude":     formatCoord(req.Longitude),
 				"patient_name":  name,
 				"battery_level": strconv.Itoa(req.BatteryLevel),
 			}, "high")
@@ -148,19 +160,34 @@ func (s *EmergencyService) TriggerYellowAlert(ctx context.Context, hwUserID stri
 				"type":       "yellow_alert",
 				"alert_id":   alert.ID,
 				"transcript": req.Symptoms,
-				"latitude":   strconv.FormatFloat(req.Latitude, 'f', 6, 64),
-				"longitude":  strconv.FormatFloat(req.Longitude, 'f', 6, 64),
+				"latitude":   formatCoord(req.Latitude),
+				"longitude":  formatCoord(req.Longitude),
 			}, "silent")
 	}
 
 	return alert, nil
 }
 
-func (s *EmergencyService) GetAlerts(ctx context.Context, userID, role string) ([]model.EmergencyAlert, error) {
+// GetAlerts lists alerts for the caller's own HW (HW role), or for one HW
+// linked to the calling Guardian (Guardian role — heartWarriorID is required
+// and ownership is checked, since a Guardian may have more than one linked
+// HW).
+func (s *EmergencyService) GetAlerts(ctx context.Context, userID, role, heartWarriorID string) ([]model.EmergencyAlert, error) {
 	var hwProfileID string
 	var err error
 	if role == model.RoleGuardian {
-		hwProfileID, err = linkedHeartWarriorProfileID(ctx, s.pool, userID)
+		if heartWarriorID == "" {
+			return nil, errors.New("heart_warrior_id wajib diisi")
+		}
+		var linked bool
+		linked, err = isHeartWarriorLinkedToGuardian(ctx, s.pool, userID, heartWarriorID)
+		if err != nil {
+			return nil, err
+		}
+		if !linked {
+			return nil, ErrNotLinkedToGuardian
+		}
+		hwProfileID = heartWarriorID
 	} else {
 		hwProfileID, err = heartWarriorProfileIDForUser(ctx, s.pool, userID)
 	}
@@ -187,11 +214,25 @@ func (s *EmergencyService) GetAlerts(ctx context.Context, userID, role string) (
 	return alerts, rows.Err()
 }
 
-func (s *EmergencyService) UpdateAlertStatus(ctx context.Context, userID, role, alertID, status string) error {
+// UpdateAlertStatus updates one alert belonging to the caller's own HW (HW
+// role), or to one HW linked to the calling Guardian (Guardian role —
+// heartWarriorID is required and ownership is checked).
+func (s *EmergencyService) UpdateAlertStatus(ctx context.Context, userID, role, heartWarriorID, alertID, status string) error {
 	var hwProfileID string
 	var err error
 	if role == model.RoleGuardian {
-		hwProfileID, err = linkedHeartWarriorProfileID(ctx, s.pool, userID)
+		if heartWarriorID == "" {
+			return errors.New("heart_warrior_id wajib diisi")
+		}
+		var linked bool
+		linked, err = isHeartWarriorLinkedToGuardian(ctx, s.pool, userID, heartWarriorID)
+		if err != nil {
+			return err
+		}
+		if !linked {
+			return ErrNotLinkedToGuardian
+		}
+		hwProfileID = heartWarriorID
 	} else {
 		hwProfileID, err = heartWarriorProfileIDForUser(ctx, s.pool, userID)
 	}
@@ -220,4 +261,56 @@ func (s *EmergencyService) RegisterFCMToken(ctx context.Context, userID, token s
 		return errors.New("user not found")
 	}
 	return nil
+}
+
+// RecordFallCancellation logs a fall detection the HW dismissed
+// ("SAYA BAIK-BAIK SAJA") before SOS was sent. cancelled_at defaults to
+// NOW() in the schema. Ground-truth data for Bab 4 fall-detection
+// evaluation — deliberately outside the SOS/emergency pipeline: no alert
+// row, no FCM, and not shown in the Guardian activity feed.
+func (s *EmergencyService) RecordFallCancellation(ctx context.Context, hwUserID string, detectedAt time.Time) (*model.FallCancellation, error) {
+	hwProfileID, err := heartWarriorProfileIDForUser(ctx, s.pool, hwUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	var c model.FallCancellation
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO fall_cancellations (heart_warrior_id, detected_at)
+		VALUES ($1, $2)
+		RETURNING id, heart_warrior_id, detected_at, cancelled_at`,
+		hwProfileID, detectedAt,
+	).Scan(&c.ID, &c.HeartWarriorID, &c.DetectedAt, &c.CancelledAt)
+	if err != nil {
+		return nil, fmt.Errorf("insert fall cancellation: %w", err)
+	}
+	return &c, nil
+}
+
+// GetFallCancellations lists the caller's own dismissed fall detections,
+// newest first, for Bab 4 analysis (HW role only — a HW reads only their
+// own rows, resolved from the JWT context).
+func (s *EmergencyService) GetFallCancellations(ctx context.Context, hwUserID string) ([]model.FallCancellation, error) {
+	hwProfileID, err := heartWarriorProfileIDForUser(ctx, s.pool, hwUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, heart_warrior_id, detected_at, cancelled_at FROM fall_cancellations
+		WHERE heart_warrior_id = $1 ORDER BY cancelled_at DESC LIMIT 100`, hwProfileID)
+	if err != nil {
+		return nil, fmt.Errorf("query fall cancellations: %w", err)
+	}
+	defer rows.Close()
+
+	cancellations := []model.FallCancellation{}
+	for rows.Next() {
+		var c model.FallCancellation
+		if err := rows.Scan(&c.ID, &c.HeartWarriorID, &c.DetectedAt, &c.CancelledAt); err != nil {
+			return nil, err
+		}
+		cancellations = append(cancellations, c)
+	}
+	return cancellations, rows.Err()
 }

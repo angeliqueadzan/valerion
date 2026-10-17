@@ -21,10 +21,12 @@ type FirebaseClients struct {
 // InitFirebase initializes the Firebase Admin SDK from a service-account JSON
 // file. When credentialsPath is empty the backend runs in DEV MODE: it returns
 // an empty struct, ID tokens are trusted as-is, and FCM sends are logged only.
-// Never run production without the credentials file.
+// Callers must only reach this with an empty path when AUTH_DEV_BYPASS was
+// explicitly set (see cmd/server/main.go) — never run production without the
+// credentials file.
 func InitFirebase(credentialsPath string) *FirebaseClients {
 	if credentialsPath == "" {
-		log.Println("[firebase] FIREBASE_CREDENTIALS_PATH unset — DEV MODE: no ID-token verification, FCM sends are logged only")
+		log.Println("[firebase] FIREBASE_CREDENTIALS_PATH unset, AUTH_DEV_BYPASS enabled — DEV MODE: no ID-token verification, FCM sends are logged only")
 		return &FirebaseClients{}
 	}
 

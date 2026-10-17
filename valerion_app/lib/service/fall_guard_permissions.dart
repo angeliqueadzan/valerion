@@ -3,38 +3,40 @@ import 'package:permission_handler/permission_handler.dart';
 /// Snapshot of the runtime permissions FallGuard depends on.
 ///
 /// Critical for full operation: [locationAlways] (background GPS posts from
-/// the native foreground service) + [sensors] (BODY_SENSORS for the health
-/// foreground-service type on Android 14+). Notification/mic are supporting.
+/// the native foreground service) + [activityRecognition] (ACTIVITY_RECOGNITION,
+/// the runtime prerequisite of the health foreground-service type on
+/// Android 14+; BODY_SENSORS is heart-rate only and not needed for the
+/// accelerometer/gyroscope). Notification/mic are supporting.
 class FallGuardPermissionStatus {
   final PermissionStatus locationAlways;
-  final PermissionStatus sensors;
+  final PermissionStatus activityRecognition;
   final PermissionStatus notification;
   final PermissionStatus microphone;
 
   const FallGuardPermissionStatus({
     required this.locationAlways,
-    required this.sensors,
+    required this.activityRecognition,
     required this.notification,
     required this.microphone,
   });
 
   /// Minimum for full FallGuard operation (background GPS + motion sensors).
   bool get fallGuardReady =>
-      locationAlways.isGranted && sensors.isGranted;
+      locationAlways.isGranted && activityRecognition.isGranted;
 
   /// True when a critical permission is permanently denied, i.e. only the
   /// system Settings screen can still grant it — the UI must deep-link there
   /// instead of re-showing a system dialog that will never appear.
   bool get needsSettings =>
       (!locationAlways.isGranted && locationAlways.isPermanentlyDenied) ||
-      (!sensors.isGranted && sensors.isPermanentlyDenied);
+      (!activityRecognition.isGranted && activityRecognition.isPermanentlyDenied);
 }
 
 /// Reads the current permission state without showing any dialog.
 Future<FallGuardPermissionStatus> checkFallGuardPermissions() async {
   return FallGuardPermissionStatus(
     locationAlways: await Permission.locationAlways.status,
-    sensors: await Permission.sensors.status,
+    activityRecognition: await Permission.activityRecognition.status,
     notification: await Permission.notification.status,
     microphone: await Permission.microphone.status,
   );
@@ -47,7 +49,7 @@ Future<FallGuardPermissionStatus> checkFallGuardPermissions() async {
 /// and Samsung/One UI shows one dialog at a time — so request step by step
 /// instead of one blind batch:
 ///
-///   1. locationWhenInUse → 2. locationAlways → 3. sensors →
+///   1. locationWhenInUse → 2. locationAlways → 3. activityRecognition →
 ///   4. notification → 5. microphone (Vale Voice, non-critical).
 Future<FallGuardPermissionStatus> requestFallGuardPermissions() async {
   if (await Permission.locationWhenInUse.status.isDenied) {
@@ -57,7 +59,7 @@ Future<FallGuardPermissionStatus> requestFallGuardPermissions() async {
   if (await Permission.locationWhenInUse.isGranted) {
     await Permission.locationAlways.request();
   }
-  await Permission.sensors.request();
+  await Permission.activityRecognition.request();
   await Permission.notification.request();
   await Permission.microphone.request();
   return checkFallGuardPermissions();

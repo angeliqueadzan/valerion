@@ -1,10 +1,11 @@
 package service
 
 import (
-	"fmt"
 	"context"
 	"errors"
+	"fmt"
 	"sort"
+	"time"
 
 	"github.com/angelique/valerion-backend/internal/model"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,59 +19,64 @@ func NewGuardianActivityService(pool *pgxpool.Pool) *GuardianActivityService {
 	return &GuardianActivityService{pool: pool}
 }
 
-// periodInterval maps the API's period query param to a Postgres interval.
-// Defaults to "today" for any unrecognized value.
-func periodInterval(period string) string {
+// periodSince converts the API's period query param to the cutoff time for
+// GetActivityLog's three queries. Defaults to the start of today for any
+// unrecognized value. A real time.Time query parameter, not a string built
+// into the SQL text (that was the B4 finding in
+// reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md — not
+// exploitable since period only ever came from a closed switch, but still a
+// literal violation of "parameterized queries only").
+func periodSince(period string) time.Time {
+	now := time.Now()
 	switch period {
 	case "week":
-		return "7 days"
+		return now.AddDate(0, 0, -7)
 	case "month":
-		return "30 days"
+		return now.AddDate(0, 0, -30)
 	default:
-		return "today"
+		return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	}
 }
 
-// GetActivityLog returns the Guardian's full historical event log for their
-// linked HW — SOS/Yellow Alerts, medication adherence, and fall events —
-// merged and sorted newest-first.
-func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUserID, period string) ([]model.ActivityItem, error) {
-	var hwID string
-	err := s.pool.QueryRow(ctx,
-		`SELECT id FROM heart_warrior_profiles WHERE guardian_id = $1`, guardianUserID,
-	).Scan(&hwID)
+// GetActivityLog returns the full historical event log — SOS/Yellow Alerts,
+// medication adherence, and fall events — merged and sorted newest-first, for
+// one HW linked to the calling Guardian. heartWarriorID must be one of that
+// Guardian's own linked HWs (a Guardian may have up to
+// MaxHeartWarriorsPerGuardian of them) — ownership is checked before any
+// data is queried.
+func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUserID, heartWarriorID, period string) ([]model.ActivityItem, error) {
+	if heartWarriorID == "" {
+		return nil, errors.New("heart_warrior_id wajib diisi")
+	}
+	linked, err := isHeartWarriorLinkedToGuardian(ctx, s.pool, guardianUserID, heartWarriorID)
 	if err != nil {
-		return nil, errors.New("no linked heart warrior found")
+		return nil, err
 	}
-
-	interval := periodInterval(period)
-	var sinceClause string
-	if interval == "today" {
-		sinceClause = "CURRENT_DATE"
-	} else {
-		sinceClause = fmt.Sprintf("NOW() - INTERVAL '%s'", interval)
+	if !linked {
+		return nil, ErrNotLinkedToGuardian
 	}
+	hwID := heartWarriorID
+	since := periodSince(period)
 
 	items := []model.ActivityItem{}
 
-	// SOS / fall alerts (Red)
+	// SOS / fall alerts (Red). lat/lng are *float64 — emergency_alerts.latitude/
+	// longitude are nullable since migration 012 (a GPS-less SOS is valid, see
+	// B3 in the audit report); scanning into a non-pointer float64 here would
+	// error on the first such row.
 	sosRows, err := s.pool.Query(ctx,
-		fmt.Sprintf(`SELECT alert_type, latitude, longitude, status, created_at
+		`SELECT alert_type, latitude, longitude, status, created_at
 		 FROM emergency_alerts
 		 WHERE heart_warrior_id = $1 AND alert_type IN ('sos_manual', 'sos_auto_voice', 'fall_detected')
-		   AND created_at >= %s
-		 ORDER BY created_at DESC`, sinceClause), hwID,
+		   AND created_at >= $2
+		 ORDER BY created_at DESC`, hwID, since,
 	)
 	if err != nil {
 		return nil, err
 	}
 	for sosRows.Next() {
 		var alertType, status string
-		var lat, lng float64
-		var createdAt = items // placeholder to satisfy compiler removed below
-		_ = createdAt
-		var ts = model.ActivityItem{}.Timestamp
-		_ = ts
+		var lat, lng *float64
 		var t model.ActivityItem
 		if err := sosRows.Scan(&alertType, &lat, &lng, &status, &t.Timestamp); err != nil {
 			sosRows.Close()
@@ -83,7 +89,11 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 		} else {
 			t.Type = "sos"
 			t.Title = "SOS Darurat"
-			t.Detail = fmt.Sprintf("Lokasi: %.5f, %.5f", lat, lng)
+			if lat != nil && lng != nil {
+				t.Detail = fmt.Sprintf("Lokasi: %.5f, %.5f", *lat, *lng)
+			} else {
+				t.Detail = "Lokasi tidak tersedia"
+			}
 		}
 		items = append(items, t)
 	}
@@ -91,10 +101,10 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 
 	// Yellow Alerts
 	yellowRows, err := s.pool.Query(ctx,
-		fmt.Sprintf(`SELECT COALESCE(symptoms, ''), created_at
+		`SELECT COALESCE(symptoms, ''), created_at
 		 FROM yellow_alert_logs
-		 WHERE heart_warrior_id = $1 AND created_at >= %s
-		 ORDER BY created_at DESC`, sinceClause), hwID,
+		 WHERE heart_warrior_id = $1 AND created_at >= $2
+		 ORDER BY created_at DESC`, hwID, since,
 	)
 	if err != nil {
 		return nil, err
@@ -116,11 +126,11 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 
 	// Medication adherence
 	medRows, err := s.pool.Query(ctx,
-		fmt.Sprintf(`SELECT ms.medication_name, mar.status, mar.recorded_at
+		`SELECT ms.medication_name, mar.status, mar.recorded_at
 		 FROM medication_adherence_records mar
 		 JOIN medication_schedules ms ON ms.id = mar.medication_schedule_id
-		 WHERE ms.heart_warrior_id = $1 AND mar.recorded_at >= %s
-		 ORDER BY mar.recorded_at DESC`, sinceClause), hwID,
+		 WHERE ms.heart_warrior_id = $1 AND mar.recorded_at >= $2
+		 ORDER BY mar.recorded_at DESC`, hwID, since,
 	)
 	if err != nil {
 		return nil, err

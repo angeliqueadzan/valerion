@@ -5,8 +5,21 @@ import '../../widget/neumorphic_widgets.dart';
 
 class GuardianPairingScreen extends StatefulWidget {
   final VoidCallback onAlreadyPaired;
-  final VoidCallback onLinked;
-  const GuardianPairingScreen({super.key, required this.onAlreadyPaired, required this.onLinked});
+  final void Function(String heartWarriorId) onLinked;
+
+  /// True when this screen was pushed from the Profile tab to link a 2nd/3rd
+  /// HW (as opposed to the one-time onboarding step in _RoleFlow). Skips the
+  /// "already paired?" auto-redirect — being already paired is exactly why
+  /// the Guardian is here — and shows a back button so the Guardian can
+  /// cancel out without entering a code.
+  final bool isAddingAnother;
+
+  const GuardianPairingScreen({
+    super.key,
+    required this.onAlreadyPaired,
+    required this.onLinked,
+    this.isAddingAnother = false,
+  });
 
   @override
   State<GuardianPairingScreen> createState() => _GuardianPairingScreenState();
@@ -22,13 +35,21 @@ class _GuardianPairingScreenState extends State<GuardianPairingScreen> {
   @override
   void initState() {
     super.initState();
-    _checkStatus();
+    if (widget.isAddingAnother) {
+      _checkingStatus = false;
+    } else {
+      _checkStatus();
+    }
   }
 
+  // A Guardian may have more than one linked HW (up to the cap of 3), so
+  // "already paired" is no longer a single paired/unpaired flag — it's
+  // whether the linked-HW list is non-empty.
   Future<void> _checkStatus() async {
     try {
-      final status = await _api.get('/pairing/status');
-      if (status['paired'] == true) {
+      final resp = await _api.get('/guardian/heart-warriors');
+      final list = resp['data'] as List? ?? [];
+      if (list.isNotEmpty) {
         widget.onAlreadyPaired();
         return;
       }
@@ -51,8 +72,16 @@ class _GuardianPairingScreenState extends State<GuardianPairingScreen> {
     });
 
     try {
-      await _api.post('/pairing/link', {'code': code});
-      widget.onLinked();
+      final resp = await _api.post('/pairing/link', {'code': code});
+      final heartWarriorId = resp['heart_warrior_id'] as String?;
+      if (heartWarriorId == null || heartWarriorId.isEmpty) {
+        setState(() {
+          _error = 'Gagal terhubung. Coba lagi.';
+          _linking = false;
+        });
+        return;
+      }
+      widget.onLinked(heartWarriorId);
     } on ApiException catch (e) {
       setState(() {
         _error = e.message.isNotEmpty ? e.message : 'Kode tidak valid';
@@ -82,9 +111,16 @@ class _GuardianPairingScreenState extends State<GuardianPairingScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
               color: ValerionTheme.white,
-              child: const Row(
+              child: Row(
                 children: [
-                  Text('Valerion Guardian', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
+                  if (widget.isAddingAnother) ...[
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back, color: ValerionTheme.darkText),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  const Text('Valerion Guardian', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: ValerionTheme.darkText)),
                 ],
               ),
             ),

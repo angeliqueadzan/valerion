@@ -16,6 +16,8 @@ type HeartWarriorProfile struct {
 	Age              *int       `json:"age,omitempty"`
 	PrimaryDiagnosis *string    `json:"primary_diagnosis,omitempty"`
 	HomeAddress      *string    `json:"home_address,omitempty"`
+	Comorbidities    []string   `json:"comorbidities"`
+	Allergies        []string   `json:"allergies"`
 	CreatedAt        time.Time  `json:"created_at"`
 }
 
@@ -39,11 +41,18 @@ type CreateGuardianProfileRequest struct {
 // shown immediately after pairing (see AGENTS.md <pairing> step 6).
 // FullName carries the HW's real name and replaces the phone-number
 // placeholder written at role-select time.
+// Comorbidities/Allergies are full-replace, not pointers: the Flutter form
+// always sends its complete current list on every submit (never a partial
+// diff), so an empty list genuinely means "cleared", unlike FullName/Age/
+// PrimaryDiagnosis/HomeAddress where "not provided" must leave the stored
+// value untouched (COALESCE in profile_service.go).
 type UpdateHeartWarriorProfileRequest struct {
-	FullName         *string `json:"full_name"`
-	Age              *int    `json:"age" binding:"omitempty,min=1,max=130"`
-	PrimaryDiagnosis *string `json:"primary_diagnosis"`
-	HomeAddress      *string `json:"home_address"`
+	FullName         *string  `json:"full_name"`
+	Age              *int     `json:"age" binding:"omitempty,min=1,max=130"`
+	PrimaryDiagnosis *string  `json:"primary_diagnosis"`
+	HomeAddress      *string  `json:"home_address"`
+	Comorbidities    []string `json:"comorbidities"`
+	Allergies        []string `json:"allergies"`
 }
 
 // PairingStatus is returned by GET /pairing/status. The Flutter clients read

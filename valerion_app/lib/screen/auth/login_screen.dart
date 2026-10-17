@@ -187,58 +187,112 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: ValerionTheme.softWhite,
+      backgroundColor: ValerionTheme.white,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(32),
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.favorite,
-                    size: 72, color: ValerionTheme.coralRed),
+                // Shield + heart logo from the mockup (icon composition, no
+                // asset file needed).
+                const SizedBox(
+                  width: 120,
+                  height: 120,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Icon(Icons.shield,
+                          size: 120, color: ValerionTheme.refNavy),
+                      Padding(
+                        padding: EdgeInsets.only(bottom: 12),
+                        child: Icon(Icons.favorite,
+                            size: 52, color: ValerionTheme.refCoral),
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 16),
-                const Text('Valerion',
+                const Text('Selamat Datang di\nValerion',
+                    textAlign: TextAlign.center,
                     style: TextStyle(
-                        fontSize: 32,
+                        fontSize: 30,
+                        height: 1.2,
                         fontWeight: FontWeight.bold,
-                        color: ValerionTheme.deepTeal)),
+                        color: ValerionTheme.darkText)),
                 const SizedBox(height: 8),
-                const Text('Masuk dengan nomor telepon Anda',
+                const Text('Pendamping kesehatan jantung Anda',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                         fontSize: 16, color: ValerionTheme.mutedText)),
                 const SizedBox(height: 32),
                 if (!_codeSent) ...[
-                  TextField(
-                    controller: _phoneController,
-                    keyboardType: TextInputType.phone,
-                    style: const TextStyle(fontSize: 20),
-                    decoration: ValerionTheme.neumorphicInput(
-                        labelText: 'Nomor telepon', hintText: '0812xxxxxxxx'),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Masukkan Nomor HP Anda',
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: ValerionTheme.darkText)),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 12),
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: ValerionTheme.softShadow,
+                    ),
+                    child: TextField(
+                      controller: _phoneController,
+                      keyboardType: TextInputType.phone,
+                      style: const TextStyle(fontSize: 20),
+                      decoration: ValerionTheme.neumorphicInput(
+                          hintText: '812 3456 7890'),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Kami akan mengirim kode verifikasi ke nomor ini',
+                      style: TextStyle(
+                          fontSize: 15, color: ValerionTheme.mutedText)),
+                  const SizedBox(height: 20),
                   PrimaryGradientButton(
                     label: _busy ? 'MENGIRIM...' : 'KIRIM KODE OTP',
                     height: 64,
+                    color: ValerionTheme.otpBlue,
                     onPressed: _busy ? null : () => _sendCode(),
                   ),
                 ] else ...[
-                  TextField(
-                    controller: _otpController,
-                    keyboardType: TextInputType.number,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        fontSize: 28,
-                        letterSpacing: 8,
-                        fontWeight: FontWeight.bold),
-                    decoration:
-                        ValerionTheme.neumorphicInput(hintText: '______'),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Masukkan Kode OTP',
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: ValerionTheme.darkText)),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 12),
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: ValerionTheme.softShadow,
+                    ),
+                    child: TextField(
+                      controller: _otpController,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 28,
+                          letterSpacing: 8,
+                          fontWeight: FontWeight.bold),
+                      decoration:
+                          ValerionTheme.neumorphicInput(hintText: '______'),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
                   PrimaryGradientButton(
                     label: _busy ? 'MEMVERIFIKASI...' : 'VERIFIKASI',
                     height: 64,
+                    color: ValerionTheme.otpBlue,
                     onPressed: _busy ? null : _verifyCode,
                   ),
                   const SizedBox(height: 12),
@@ -274,6 +328,12 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: const TextStyle(
                           color: ValerionTheme.coralRedDark, fontSize: 14)),
                 ],
+                const SizedBox(height: 32),
+                const Text(
+                    'Dengan melanjutkan, Anda menyetujui\nSyarat & Ketentuan dan Kebijakan Privasi',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 13, color: ValerionTheme.mutedText)),
               ],
             ),
           ),
