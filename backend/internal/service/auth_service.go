@@ -254,7 +254,10 @@ func (s *AuthService) issueToken(u *model.User) (string, error) {
 func (s *AuthService) ParseToken(tokenStr string) (*Claims, error) {
 	claims := &Claims{}
 	_, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (interface{}, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+		// Pinned to exactly HS256, not the whole HMAC family (NFR-06 pins
+		// HS256; audit M-1). HS384/HS512 tokens signed with the same secret
+		// are rejected here instead of accepted.
+		if t.Method != jwt.SigningMethodHS256 {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
 		return s.jwtSecret, nil

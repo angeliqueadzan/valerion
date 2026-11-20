@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"firebase.google.com/go/v4/auth"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/angelique/valerion-backend/internal/model"
@@ -177,5 +178,62 @@ func TestRefresh_IssuedTokenStillExpires(t *testing.T) {
 	}
 	if _, err := s.ParseToken(resp.Token); err == nil {
 		t.Fatal("expired refreshed token was accepted by ParseToken")
+	}
+}
+
+// TestParseToken_PinsHS256 (item 7c, audit M-1): NFR-06 pins HS256. Before
+// the pin, ParseToken accepted the whole HMAC family, so an HS384/HS512
+// token signed with the same secret validated. Pure unit test - ParseToken
+// never touches the pool or Firebase.
+func TestParseToken_PinsHS256(t *testing.T) {
+	svc := NewAuthService(nil, nil, "test-secret", 8, "")
+
+	cases := []struct {
+		name    string
+		method  *jwt.SigningMethodHMAC
+		wantErr bool
+	}{
+		{"HS256 is accepted", jwt.SigningMethodHS256, false},
+		{"HS384 is rejected", jwt.SigningMethodHS384, true},
+		{"HS512 is rejected", jwt.SigningMethodHS512, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := &Claims{
+				UserID: "user-1",
+				Role:   model.RoleHeartWarrior,
+				RegisteredClaims: jwt.RegisteredClaims{
+					Subject:   "user-1",
+					IssuedAt:  jwt.NewNumericDate(time.Now()),
+					ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+				},
+			}
+			token, err := jwt.NewWithClaims(tc.method, claims).SignedString([]byte("test-secret"))
+			if err != nil {
+				t.Fatalf("sign fixture: %v", err)
+			}
+
+			parsed, err := svc.ParseToken(token)
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected %s to be rejected, got claims %+v", tc.method.Alg(), parsed)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("expected %s to validate, got: %v", tc.method.Alg(), err)
+			}
+			if !tc.wantErr && parsed.UserID != "user-1" {
+				t.Fatalf("expected the claims to round-trip, got %+v", parsed)
+			}
+		})
+	}
+
+	// Rejects the alg=none style attack outright as well (no HMAC method).
+	noneToken := jwt.NewWithClaims(jwt.SigningMethodNone, &Claims{UserID: "attacker"})
+	noneSigned, err := noneToken.SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if err != nil {
+		t.Fatalf("sign none fixture: %v", err)
+	}
+	if _, err := svc.ParseToken(noneSigned); err == nil {
+		t.Fatal("alg=none token must be rejected")
 	}
 }
