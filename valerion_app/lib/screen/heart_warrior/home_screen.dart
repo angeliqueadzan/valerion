@@ -118,7 +118,13 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
       {String source = 'sos_manual', String? subtitle}) async {
     if (_sendingSos) return false;
     setState(() => _sendingSos = true);
-    final pos = await currentPosition();
+    // K-2: consume the shared prefetch (started when the SOS dialog / Vale
+    // sheet opened) instead of a standalone 10 s fresh-fix acquisition.
+    // Budget is 1 s; anything slower falls back to the OS last-known fix,
+    // and a GPS-less payload stays valid (audit B3). Same contract as the
+    // fall path (sendFallSos), so NFR-02 measures one send behaviour across
+    // all SOS sources.
+    final pos = await sosPositionPrefetch.resolveForSend();
     final delivered = await context.read<EmergencyProvider>().triggerSOS(
           pos.lat,
           pos.lng,
@@ -140,6 +146,11 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   }
 
   Future<void> _confirmAndSendSos() async {
+    // K-2: the 15 s in-app countdown dialog is the acquisition window — the
+    // same trick the FallGuard countdown uses. resolveForSend() in _sendSos
+    // waits at most 1 s for this fix. Repeated start() calls while an
+    // acquisition is already running are ignored.
+    sosPositionPrefetch.start();
     final proceed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -162,6 +173,9 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   /// the manual button (fixed [symptoms] label, no transcript to quote).
   Future<void> _confirmAndSendYellowAlert(String symptoms,
       {String triggerSource = 'voice'}) async {
+    // K-2: same prefetch contract as the SOS paths — start acquiring while
+    // the confirmation dialog is up, never spend the send on GPS afterwards.
+    sosPositionPrefetch.start();
     final proceed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -187,7 +201,9 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     );
     if (proceed != true) return;
 
-    final pos = await currentPosition();
+    // K-2: consume the prefetch started when this dialog opened — same 1 s
+    // budget + last-known fallback as the SOS send path.
+    final pos = await sosPositionPrefetch.resolveForSend();
     final delivered = await context.read<EmergencyProvider>().triggerYellowAlert(
           pos.lat,
           pos.lng,
@@ -205,6 +221,11 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   }
 
   void _openVale() {
+    // K-2: the voice path has no confirmation dialog between hearing DARURAT
+    // and sending, so the Vale session itself is the acquisition window:
+    // STT listening + classification is usually longer than a GPS fix.
+    // start() is a no-op while the SOS-dialog prefetch is still running.
+    sosPositionPrefetch.start();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
