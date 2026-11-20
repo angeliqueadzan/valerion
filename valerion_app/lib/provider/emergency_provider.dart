@@ -16,7 +16,6 @@ class EmergencyProvider extends ChangeNotifier {
   bool _loading = false;
   String? _error;
   int _batteryLevel = 0;
-  String _patientName = '';
 
   /// SOS payloads that never reached the server (device offline on the
   /// DARURAT path). Persisted so a killed app still offers resend on next
@@ -34,11 +33,6 @@ class EmergencyProvider extends ChangeNotifier {
   bool get loading => _loading;
   String? get error => _error;
   int get batteryLevel => _batteryLevel;
-  String get patientName => _patientName;
-
-  void setPatientName(String name) {
-    _patientName = name;
-  }
 
   /// Reads the device battery once and updates local state.
   Future<int> refreshBatteryLevel() async {
@@ -95,7 +89,10 @@ class EmergencyProvider extends ChangeNotifier {
           'longitude': lng,
           'accuracy_meters': accuracy,
           'battery_level': _batteryLevel,
-          'patient_name': _patientName,
+          // No patient_name: the backend derives identity from the JWT and
+          // fills the display name from the HW profile (emergency_service.go
+          // TriggerSOS). The client-side field was dead code - setPatientName
+          // had zero callers - and identity rests on the session JWT (item 7b).
           'source': source,
         });
         _loading = false;
@@ -112,7 +109,6 @@ class EmergencyProvider extends ChangeNotifier {
           'longitude': lng,
           'accuracy_meters': accuracy,
           'battery_level': _batteryLevel,
-          'patient_name': _patientName,
           'source': source,
           'queued_at': DateTime.now().toUtc().toIso8601String(),
         });
@@ -191,7 +187,9 @@ class EmergencyProvider extends ChangeNotifier {
             'longitude': payload['longitude'],
             'accuracy_meters': payload['accuracy_meters'],
             'battery_level': payload['battery_level'] ?? 0,
-            'patient_name': payload['patient_name'] ?? '',
+            // Legacy queued payloads may still carry patient_name; it is
+            // deliberately not forwarded - identity is JWT-derived and the
+            // display name comes from the HW profile server-side (item 7b).
             'source': payload['source'] ?? 'sos_manual',
           });
         } catch (_) {
