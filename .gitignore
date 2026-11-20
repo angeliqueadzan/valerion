@@ -36,7 +36,11 @@ backend/firebase-service-account.json
 # Prompt & report folders — excluded intentionally
 prompts/
 reports-history/
-docs/
+# docs/ is working notes, EXCEPT tracked deliverables (listed below). Note:
+# a plain "docs/" exclusion would make re-inclusion impossible — git cannot
+# negate inside an excluded directory, hence "docs/*".
+docs/*
+!docs/revisi-naskah-ta.md
 
 # IDE
 .vscode/
