@@ -39,6 +39,16 @@
          fallguard-overlay-tidak-muncul-layar-mati.md). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
+    <!-- Battery-optimization exemption for the FallGuard foreground service.
+         Dart requests this directly (fall_guard_permissions.dart via
+         permission_handler, wired to the BATERAI button on the HW home
+         screen); without this manifest declaration the direct request dialog
+         is not available to permission_handler and the exemption silently
+         fails (audit S-9). NFR-03: without the exemption, Doze/OEM battery
+         managers can starve the 50 Hz sensor stream during the 8-hour
+         uptime window. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <application
         android:name=".ValerionApp"
         android:label="Valerion"
