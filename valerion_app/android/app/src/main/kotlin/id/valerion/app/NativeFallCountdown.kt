@@ -105,8 +105,14 @@ class NativeFallCountdown(
         stopAlarm()
         worker.execute {
             var result = NativeSosClient.Result.FAILED
+            // 5e/S-4: ONE dedupe id for the whole retry loop — the three
+            // attempts are the same logical alert, and the backend's
+            // (heart_warrior_id, client_event_id) dedupe absorbs attempts
+            // that race with an already-delivered one instead of
+            // double-alerting the Guardian.
+            val clientEventId = NativeSosClient.newClientEventId()
             for (attempt in 1..SOS_ATTEMPTS) {
-                result = NativeSosClient.sendSos(context, "fall_detected")
+                result = NativeSosClient.sendSos(context, "fall_detected", clientEventId)
                 if (result != NativeSosClient.Result.FAILED) break
                 if (attempt < SOS_ATTEMPTS) Thread.sleep(SOS_RETRY_DELAY_MS)
             }

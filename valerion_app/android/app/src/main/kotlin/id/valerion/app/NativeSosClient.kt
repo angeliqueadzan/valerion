@@ -30,8 +30,18 @@ object NativeSosClient {
      * POST /emergency/sos. Last known location only (cached, 3 s ceiling): a
      * cold fix must never delay an SOS, and a GPS-less payload is valid (B3).
      * [source] must be one of the backend enum values (sos_manual, fall_detected).
+     *
+     * 5e/S-4: [clientEventId] is the logical-alert dedupe id — callers that
+     * RETRY the same alert (NativeFallCountdown's 3-attempt loop) MUST pass
+     * the same id on every attempt so the backend's
+     * (heart_warrior_id, client_event_id) dedupe absorbs them; a caller that
+     * sends a NEW alert relies on the default (one call = one fresh id).
      */
-    fun sendSos(context: Context, source: String): Result {
+    fun sendSos(
+        context: Context,
+        source: String,
+        clientEventId: String = newClientEventId(),
+    ): Result {
         val (token, baseUrl) = credentials(context) ?: return Result.NO_CREDENTIALS
 
         var lat: Double? = null
@@ -56,6 +66,8 @@ object NativeSosClient {
 
         val body = buildString {
             append("{\"source\":\"").append(source).append("\"")
+            // UUID characters (hex + dashes) are JSON-safe, no escaping needed.
+            append(",\"client_event_id\":\"").append(clientEventId).append("\"")
             if (lat != null && lng != null) append(",\"latitude\":$lat,\"longitude\":$lng")
             if (battery != null) append(",\"battery_level\":$battery")
             append("}")
@@ -63,6 +75,13 @@ object NativeSosClient {
         return if (post(baseUrl, token, "/api/v1/emergency/sos", body)) Result.DELIVERED
         else Result.FAILED
     }
+
+    /**
+     * 5e/S-4: one opaque dedupe id per LOGICAL alert. Retry loops that resend
+     * the same alert must mint the id once and reuse it; one-shot senders use
+     * the [sendSos] default instead.
+     */
+    fun newClientEventId(): String = java.util.UUID.randomUUID().toString()
 
     /** POST /emergency/fall-cancelled — feeds the Guardian activity feed. Best-effort. */
     fun sendFallCancelled(context: Context, detectedAtIso: String): Boolean {
