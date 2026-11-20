@@ -44,6 +44,7 @@ docs/*
 !docs/checklist-uji-perangkat.md
 !docs/laporan-semalam.md
 !docs/keputusan-pending.md
+!docs/desain-s1-enkripsi-transkrip.md
 
 # IDE
 .vscode/
