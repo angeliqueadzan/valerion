@@ -207,11 +207,15 @@ class EmergencyProvider extends ChangeNotifier {
     }
   }
 
-  /// Discards the queue (HW explicitly cancels). Logged nowhere — a
-  /// discarded unsent SOS is indistinguishable from never pressed.
+  /// Discards the queue (HW explicitly cancels; logout cleanup, S-12).
+  /// Removes the key outright instead of persisting `'[]'`: the persisted
+  /// copy is what survives into the next session on this device, and an
+  /// empty list has nothing worth persisting. Logged nowhere — a discarded
+  /// unsent SOS is indistinguishable from never pressed.
   Future<void> clearPendingSos() async {
     _pendingSos = [];
-    await _persistPendingSos();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kPendingSos);
     notifyListeners();
   }
 

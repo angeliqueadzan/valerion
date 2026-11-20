@@ -46,6 +46,9 @@ Future<void> main() async {
   silent.addListener(
       () => MedicationReminderService.setSilent(silent.isSilentMode));
   auth.bindFallGuardStop(fallGuard.stop);
+  // S-12: logout also clears this patient's queued unsent SOS so the next
+  // account on the device never inherits another patient's emergency data.
+  auth.bindEmergencyCleanup(emergency.clearPendingSos);
   // K-07: a 401 first tries a silent refresh (Firebase ID token -> new JWT)
   // and re-sends the request. Only when that refresh is definitively
   // rejected does the user drop back to LoginScreen via _AppRoot's

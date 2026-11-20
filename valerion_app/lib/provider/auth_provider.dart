@@ -44,6 +44,17 @@ class AuthProvider extends ChangeNotifier {
     _stopFallGuard = stopper;
   }
 
+  /// Wires the S-12 cleanup hook so [logout] can clear this session's
+  /// pending-SOS queue (EmergencyProvider.clearPendingSos, bound in
+  /// main.dart). Plain callback, same reasoning as [_stopFallGuard]: this
+  /// provider must not know the EmergencyProvider type exists.
+  Future<void> Function()? _emergencyCleanup;
+
+  /// Binds the pending-SOS queue cleanup invoked by [logout].
+  void bindEmergencyCleanup(Future<void> Function() cleanup) {
+    _emergencyCleanup = cleanup;
+  }
+
   User? get user => _user;
   String? get token => _token;
   bool get isLoggedIn => _token != null && _token!.isNotEmpty;
@@ -163,6 +174,16 @@ class AuthProvider extends ChangeNotifier {
     // Medication reminders belong to this session's patient; the next login
     // on this device must not inherit them.
     unawaited(MedicationReminderService.cancelAll());
+    // S-12: the pending-SOS queue carries this patient's coordinates and
+    // name. Logging out without clearing it lets the next account on the
+    // same device see — and flush — a previous patient's queued emergency.
+    try {
+      await _emergencyCleanup?.call();
+    } catch (_) {
+      // Best-effort: a failed clear must not block logout. If the persisted
+      // copy survives, the next session's loadPendingSos surfaces it as a
+      // visible banner instead of a silent cross-account leak.
+    }
     _user = null;
     _token = null;
     ApiService.authToken = null;
