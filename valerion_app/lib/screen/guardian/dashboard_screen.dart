@@ -1084,10 +1084,11 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
       case 1:
         _activityKey.currentState?.refresh();
       case 2:
+        // One GET per tab selection: refresh() already routes through
+        // GuardianNotificationProvider.load(), which both refreshes the tab
+        // and re-syncs the badge. The explicit second load() that used to
+        // sit here issued a duplicate GET (self-review finding #1).
         _inboxKey.currentState?.refresh();
-        // Badge sync: mark-read inside the tab flows to the provider already;
-        // a server-side change still needs this refetch.
-        context.read<GuardianNotificationProvider>().load();
     }
   }
 }

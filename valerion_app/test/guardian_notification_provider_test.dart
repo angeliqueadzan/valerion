@@ -1,9 +1,13 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:valerion_app/provider/guardian_notification_provider.dart';
+import 'package:valerion_app/screen/guardian/notification_screen.dart';
 import 'package:valerion_app/service/api_service.dart';
 
 /// Item 2: GuardianNotificationProvider is the single source of truth for the
@@ -129,5 +133,40 @@ void main() {
 
     expect(p.error, isNotNull);
     expect(p.loading, isFalse);
+  });
+
+  // Fix 1 (self-review finding #1): selecting the inbox tab must issue
+  // exactly ONE GET. The dashboard's _selectTab calls
+  // NotificationScreenState.refresh(), which routes through
+  // GuardianNotificationProvider.load() — this widget test pins that
+  // refresh() is a single fetch, so one tab selection never doubles.
+  testWidgets('one GET per inbox tab selection (refresh)', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    var getCalls = 0;
+    final client = MockClient((r) async {
+      if (r.url.path.endsWith('/guardian/notifications')) {
+        getCalls++;
+        return _json(200, _feed);
+      }
+      return _json(404);
+    });
+    final provider = GuardianNotificationProvider(api: ApiService(client));
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<GuardianNotificationProvider>.value(
+        value: provider,
+        child: const MaterialApp(home: NotificationScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final afterInit = getCalls; // the initState post-frame load
+
+    final state = tester.state<NotificationScreenState>(
+        find.byType(NotificationScreen));
+    await state.refresh(); // simulates ONE inbox tab selection
+    await tester.pumpAndSettle();
+
+    expect(getCalls - afterInit, 1,
+        reason: 'one tab selection = exactly one GET, not two');
   });
 }
