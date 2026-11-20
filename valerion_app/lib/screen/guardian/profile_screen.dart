@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../model/heart_warrior_profile.dart';
@@ -6,8 +7,11 @@ import '../../provider/auth_provider.dart';
 import '../../provider/guardian_provider.dart';
 import '../../service/api_service.dart';
 import '../../service/firebase_auth_service.dart';
+import 'guardian_medication_screen.dart';
 import 'guardian_pairing_screen.dart';
+import 'help_screen.dart';
 import 'hw_health_form_screen.dart';
+import 'saved_locations_screen.dart';
 
 /// Guardian's own profile tab. Reference: code/UI/components/valerion/profile-screen.tsx
 class ProfileScreen extends StatelessWidget {
@@ -136,6 +140,32 @@ class ProfileScreen extends StatelessWidget {
     }
   }
 
+  /// Opens medication management for the currently-selected linked HW.
+  void _manageMedications(BuildContext context) {
+    final selected = context.read<GuardianProvider>().selected;
+    if (selected == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => GuardianMedicationScreen(
+          heartWarriorId: selected.heartWarriorId,
+          heartWarriorName: selected.fullName,
+        ),
+      ),
+    );
+  }
+
+  /// Opens saved locations (L10) for the currently-selected linked HW.
+  void _manageSavedLocations(BuildContext context) {
+    final selected = context.read<GuardianProvider>().selected;
+    if (selected == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) =>
+            SavedLocationsScreen(heartWarriorId: selected.heartWarriorId),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
@@ -230,11 +260,14 @@ class ProfileScreen extends StatelessWidget {
                                   Icon(Icons.check_circle,
                                       size: 16, color: ValerionTheme.sageGreen),
                                   SizedBox(width: 4),
+                                  // NFR-04: sageGreen is 3.39:1 on white and
+                                  // fails AA for 14 sp text (the icon above
+                                  // stays sageGreen — non-text only needs 3:1).
                                   Text('Terhubung',
                                       style: TextStyle(
                                           fontSize: 14,
                                           fontWeight: FontWeight.w600,
-                                          color: ValerionTheme.sageGreen)),
+                                          color: ValerionTheme.deepTeal)),
                                 ],
                               ),
                             ],
@@ -271,23 +304,51 @@ class ProfileScreen extends StatelessWidget {
                           color: ValerionTheme.deepTeal,
                           onTap: () => _editHeartWarrior(context),
                         ),
+                        const Divider(height: 1),
+                        _MenuTile(
+                          icon: Icons.medication_outlined,
+                          label: 'Kelola Obat',
+                          color: ValerionTheme.deepTeal,
+                          onTap: () => _manageMedications(context),
+                        ),
+                        const Divider(height: 1),
+                        _MenuTile(
+                          icon: Icons.place_outlined,
+                          label: 'Lokasi Tersimpan',
+                          color: ValerionTheme.deepTeal,
+                          onTap: () => _manageSavedLocations(context),
+                        ),
                       ],
                       const Divider(height: 1),
                       _MenuTile(
                         icon: Icons.notifications_active_outlined,
                         label: 'Pengaturan Notifikasi',
                         color: ValerionTheme.sageGreen,
-                        onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Segera hadir')),
-                        ),
+                        onTap: () async {
+                          // Opens the OS app-settings page: this is the repair
+                          // path for a Guardian whose alerts are blocked by a
+                          // revoked permission, not the first-time prompt
+                          // (that lives in onboarding + FcmService.initialize).
+                          final opened = await openAppSettings();
+                          if (!opened && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                    'Buka Pengaturan > Aplikasi > Valerion > '
+                                    'Notifikasi secara manual.'),
+                              ),
+                            );
+                          }
+                        },
                       ),
                       const Divider(height: 1),
                       _MenuTile(
                         icon: Icons.help_outline,
                         label: 'Bantuan',
                         color: ValerionTheme.deepTeal,
-                        onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Segera hadir')),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => const HelpScreen()),
                         ),
                       ),
                       const Divider(height: 1),

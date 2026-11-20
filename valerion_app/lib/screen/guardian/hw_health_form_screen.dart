@@ -242,25 +242,33 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                         return TactileTap(
                           onTap: () => _toggleComorbidity(c),
                           borderRadius: BorderRadius.circular(12),
-                          child: Ink(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 20, vertical: 12),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? ValerionTheme.deepTeal
-                                  : ValerionTheme.white,
-                              borderRadius: BorderRadius.circular(12),
-                              boxShadow: selected
-                                  ? null
-                                  : ValerionTheme.neumorphicShadow,
+                          // NFR-04: explicit 48 dp tap target. Padding alone
+                          // gave ~43 dp (16 sp label + 2 x 12); the box grows,
+                          // the 16 sp label does not shrink.
+                          child: SizedBox(
+                            height: 48,
+                            child: Ink(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 20),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? ValerionTheme.deepTeal
+                                    : ValerionTheme.white,
+                                borderRadius: BorderRadius.circular(12),
+                                boxShadow: selected
+                                    ? null
+                                    : ValerionTheme.neumorphicShadow,
+                              ),
+                              child: Center(
+                                child: Text(c,
+                                    style: TextStyle(
+                                        fontSize: 16,
+                                        color: selected
+                                            ? Colors.white
+                                            : ValerionTheme.darkText,
+                                        fontWeight: FontWeight.w500)),
+                              ),
                             ),
-                            child: Text(c,
-                                style: TextStyle(
-                                    fontSize: 16,
-                                    color: selected
-                                        ? Colors.white
-                                        : ValerionTheme.darkText,
-                                    fontWeight: FontWeight.w500)),
                           ),
                         );
                       }).toList(),

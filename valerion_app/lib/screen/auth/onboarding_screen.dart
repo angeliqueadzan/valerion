@@ -3,6 +3,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../config/theme.dart';
 import '../../service/fall_guard_permissions.dart';
+import '../../service/fall_guard_service.dart';
 import '../../widget/neumorphic_widgets.dart';
 
 /// Post-role, pre-pairing intro. Explains the always-on tracking (HW cannot
@@ -65,6 +66,38 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         ),
       );
       if (open == true) await openAppSettings();
+    }
+    // Android 14+: without "Full-screen notifications" the fall alert cannot
+    // wake the screen, so the countdown overlay is invisible and CANCEL can
+    // never be reached. Deep-link straight to that OS screen.
+    if (hwStatus != null && hwStatus.needsFullScreenIntent && mounted) {
+      final open = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: const Text('Notifikasi layar penuh'),
+          content: const Text(
+            'Aktifkan "Notifikasi layar penuh" untuk Valerion supaya peringatan '
+            'jatuh bisa membangunkan layar dan tombol Batal bisa ditekan.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('NANTI'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: ValerionTheme.deepTeal),
+              child: const Text('BUKA PENGATURAN'),
+            ),
+          ],
+        ),
+      );
+      if (open == true) {
+        await FallGuardService().openFullScreenIntentSettings();
+      }
     }
     widget.onDone();
   }

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../../config/theme.dart';
 import '../../model/saved_location.dart';
 import '../../service/api_service.dart';
+import 'location_picker_screen.dart';
 
 const _categoryLabels = {
   'home': 'Rumah',
@@ -25,7 +27,11 @@ const _categoryColors = {
 };
 
 class SavedLocationsScreen extends StatefulWidget {
-  const SavedLocationsScreen({super.key});
+  /// The linked HW whose locations are managed. Sent on every call — a
+  /// Guardian may have up to 3 HWs and the backend ownership-checks the id.
+  final String heartWarriorId;
+
+  const SavedLocationsScreen({super.key, required this.heartWarriorId});
 
   @override
   State<SavedLocationsScreen> createState() => _SavedLocationsScreenState();
@@ -49,7 +55,8 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       _error = null;
     });
     try {
-      final resp = await _api.get('/guardian/saved-locations');
+      final resp = await _api.get(
+          '/guardian/saved-locations?heart_warrior_id=${widget.heartWarriorId}');
       final list = resp['data'] as List? ?? [];
       if (!mounted) return;
       setState(() {
@@ -93,7 +100,8 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
     if (confirmed != true) return;
 
     try {
-      await _api.delete('/guardian/saved-locations/${location.id}');
+      await _api.delete('/guardian/saved-locations/${location.id}'
+          '?heart_warrior_id=${widget.heartWarriorId}');
       if (!mounted) return;
       setState(() => _locations.removeWhere((l) => l.id == location.id));
     } catch (e) {
@@ -109,7 +117,11 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => _AddLocationSheet(hasHome: _hasHome, api: _api),
+      builder: (ctx) => _AddLocationSheet(
+        hasHome: _hasHome,
+        api: _api,
+        heartWarriorId: widget.heartWarriorId,
+      ),
     );
     if (added == true) _load();
   }
@@ -216,13 +228,21 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
 class _AddLocationSheet extends StatefulWidget {
   final bool hasHome;
   final ApiService api;
-  const _AddLocationSheet({required this.hasHome, required this.api});
+  final String heartWarriorId;
+  const _AddLocationSheet({
+    required this.hasHome,
+    required this.api,
+    required this.heartWarriorId,
+  });
 
   @override
   State<_AddLocationSheet> createState() => _AddLocationSheetState();
 }
 
 class _AddLocationSheetState extends State<_AddLocationSheet> {
+  /// Fallback camera when no coordinates have been chosen yet (Bandung).
+  static final _defaultTarget = LatLng(-6.9147, 107.6098);
+
   final _nameController = TextEditingController();
   final _latController = TextEditingController();
   final _lngController = TextEditingController();
@@ -233,7 +253,9 @@ class _AddLocationSheetState extends State<_AddLocationSheet> {
   @override
   void initState() {
     super.initState();
-    if (widget.hasHome) _category = 'office';
+    // L10: Home is required. Lock the category until a home exists so a
+    // Guardian cannot end up with only an office location.
+    _category = widget.hasHome ? 'office' : 'home';
   }
 
   @override
@@ -242,6 +264,61 @@ class _AddLocationSheetState extends State<_AddLocationSheet> {
     _latController.dispose();
     _lngController.dispose();
     super.dispose();
+  }
+
+  /// Fills the coordinate fields with the HW's last reported position, so
+  /// the Guardian never has to type decimal degrees (FR-24 usability).
+  Future<void> _useHeartWarriorLocation() async {
+    try {
+      final resp = await widget.api.get(
+          '/guardian/heart-warrior-location?heart_warrior_id=${widget.heartWarriorId}');
+      final lat = (resp['latitude'] as num?)?.toDouble();
+      final lng = (resp['longitude'] as num?)?.toDouble();
+      if (!mounted) return;
+      if (lat == null || lng == null) {
+        setState(() => _error = 'Lokasi Heart Warrior tidak terbaca.');
+        return;
+      }
+      _applyCoordinates(LatLng(lat, lng));
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.statusCode == 404
+          ? 'Heart Warrior belum pernah mengirim lokasi.'
+          : 'Gagal mengambil lokasi Heart Warrior.');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = 'Gagal mengambil lokasi Heart Warrior.');
+    }
+  }
+
+  /// Opens the tap-to-pick map. The coordinate fields stay editable as the
+  /// only path when map tiles are unavailable (empty MAPS_API_KEY build).
+  Future<void> _pickOnMap() async {
+    final picked = await Navigator.push<LatLng>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LocationPickerScreen(
+          initialTarget: _currentTarget() ?? _defaultTarget,
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _applyCoordinates(picked);
+  }
+
+  LatLng? _currentTarget() {
+    final lat = double.tryParse(_latController.text.trim());
+    final lng = double.tryParse(_lngController.text.trim());
+    if (lat == null || lng == null) return null;
+    return LatLng(lat, lng);
+  }
+
+  void _applyCoordinates(LatLng point) {
+    setState(() {
+      _latController.text = point.latitude.toStringAsFixed(6);
+      _lngController.text = point.longitude.toStringAsFixed(6);
+      _error = null;
+    });
   }
 
   Future<void> _save() async {
@@ -259,7 +336,9 @@ class _AddLocationSheetState extends State<_AddLocationSheet> {
       _error = null;
     });
     try {
-      await widget.api.post('/guardian/saved-locations', {
+      await widget.api.post(
+          '/guardian/saved-locations?heart_warrior_id=${widget.heartWarriorId}',
+          {
         'name': name,
         'category': _category,
         'latitude': lat,
@@ -304,25 +383,74 @@ class _AddLocationSheetState extends State<_AddLocationSheet> {
                     labelText: 'Nama Lokasi', hintText: 'cth. Rumah Pak Kanto'),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                value: _category,
-                decoration:
-                    ValerionTheme.neumorphicInput(labelText: 'Kategori'),
-                items: [
-                  DropdownMenuItem(
-                      value: 'home',
-                      enabled: !widget.hasHome,
-                      child:
-                          Text('Rumah${widget.hasHome ? ' (sudah ada)' : ''}')),
-                  const DropdownMenuItem(
-                      value: 'office', child: Text('Kantor')),
-                  const DropdownMenuItem(
-                      value: 'hospital', child: Text('Rumah Sakit')),
-                  const DropdownMenuItem(
-                      value: 'custom', child: Text('Lainnya')),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.my_location, size: 18),
+                      label: const Text('Pakai lokasi HW',
+                          style: TextStyle(fontSize: 13)),
+                      style: OutlinedButton.styleFrom(
+                          padding:
+                              const EdgeInsets.symmetric(horizontal: 8)),
+                      onPressed: _useHeartWarriorLocation,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.place, size: 18),
+                      label: const Text('Pilih di peta',
+                          style: TextStyle(fontSize: 13)),
+                      style: OutlinedButton.styleFrom(
+                          padding:
+                              const EdgeInsets.symmetric(horizontal: 8)),
+                      onPressed: _pickOnMap,
+                    ),
+                  ),
                 ],
-                onChanged: (v) => setState(() => _category = v ?? 'custom'),
               ),
+              const SizedBox(height: 12),
+              if (!widget.hasHome)
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color:
+                        ValerionTheme.warningYellow.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.home,
+                          size: 20, color: ValerionTheme.darkText),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Kategori: Rumah (wajib ditambahkan lebih dulu)',
+                          style: TextStyle(
+                              fontSize: 14, color: ValerionTheme.darkText),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                DropdownButtonFormField<String>(
+                  value: _category,
+                  decoration:
+                      ValerionTheme.neumorphicInput(labelText: 'Kategori'),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'office', child: Text('Kantor')),
+                    DropdownMenuItem(
+                        value: 'hospital', child: Text('Rumah Sakit')),
+                    DropdownMenuItem(
+                        value: 'custom', child: Text('Lainnya')),
+                  ],
+                  onChanged: (v) => setState(() => _category = v ?? 'custom'),
+                ),
               const SizedBox(height: 12),
               Row(
                 children: [
