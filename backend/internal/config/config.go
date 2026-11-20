@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/joho/godotenv"
 )
@@ -58,6 +59,11 @@ type Config struct {
 	// rotation support — losing/changing this key makes existing encrypted
 	// rows unreadable (documented limitation, not fixed here).
 	EncryptionKey string
+
+	// TestSOSUserIDs is the allowlist of Heart Warrior user IDs permitted to
+	// send `is_test` SOS payloads. Empty means the flag is always rejected:
+	// an unauthenticated test path could silently disable Guardian alerts.
+	TestSOSUserIDs []string
 }
 
 func Load() *Config {
@@ -75,6 +81,7 @@ func Load() *Config {
 		OpenRouterModel:         getEnv("OPENROUTER_MODEL", "google/gemini-3.1-flash-lite"),
 		GeocodingAPIKey:         getEnv("GEOCODING_API_KEY", ""),
 		EncryptionKey:           getEnv("ENCRYPTION_KEY", ""),
+		TestSOSUserIDs:          splitCSV(getEnv("TEST_SOS_USER_IDS", "")),
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -88,6 +95,21 @@ func Load() *Config {
 	}
 
 	return cfg
+}
+
+// splitCSV parses a comma-separated env var into trimmed, non-empty values.
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func getEnv(key, fallback string) string {

@@ -55,6 +55,13 @@ type SOSRequest struct {
 	// Source distinguishes a manual in-app / notification SOS from the Vale
 	// Voice DARURAT auto-trigger. Defaults to sos_manual.
 	Source string `json:"source" binding:"omitempty,oneof=sos_manual sos_auto_voice fall_detected"`
+
+	// IsTest marks an evaluation-harness trial (Bab 4). Accepted only for the
+	// user IDs in TEST_SOS_USER_IDS: a test SOS writes fall_events_test and
+	// sends no FCM, so it can never wake a real Guardian. Never honoured by
+	// default — an open test path would silently disable the safety alert.
+	IsTest     bool   `json:"is_test"`
+	TrialLabel string `json:"trial_label"`
 }
 
 // YellowAlertRequest is the preventive-tier payload (AGENTS.md <yellow-alert>).
@@ -89,8 +96,8 @@ type FallCancellationRequest struct {
 }
 
 // FallCancellation is one row of fall_cancellations — ground-truth data
-// for Bab 4 fall-detection evaluation (dismissed detections). Internal
-// analysis data, not shown in the Guardian activity feed.
+// for Bab 4 fall-detection evaluation (dismissed detections), also shown in
+// the Guardian activity timeline as an informational item (FR-05/FR-22).
 type FallCancellation struct {
 	ID             string    `json:"id"`
 	HeartWarriorID string    `json:"heart_warrior_id"`

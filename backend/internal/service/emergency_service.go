@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"time"
 
@@ -14,13 +15,46 @@ import (
 	"github.com/angelique/valerion-backend/internal/model"
 )
 
+// ErrTestSOSNotAllowed is returned when a client sends is_test=true from an
+// account that is not in TEST_SOS_USER_IDS. Mapped to 403 by the handler.
+var ErrTestSOSNotAllowed = errors.New("test SOS is not allowed for this account")
+
 type EmergencyService struct {
-	pool         *pgxpool.Pool
-	notification *NotificationService
+	pool                 *pgxpool.Pool
+	notification         *NotificationService
+	guardianNotification *GuardianNotificationService
+	testSOSUsers         []string
 }
 
-func NewEmergencyService(pool *pgxpool.Pool, notification *NotificationService) *EmergencyService {
-	return &EmergencyService{pool: pool, notification: notification}
+func NewEmergencyService(pool *pgxpool.Pool, notification *NotificationService, guardianNotification *GuardianNotificationService, testSOSUsers []string) *EmergencyService {
+	return &EmergencyService{
+		pool:                 pool,
+		notification:         notification,
+		guardianNotification: guardianNotification,
+		testSOSUsers:         testSOSUsers,
+	}
+}
+
+// notifyInbox persists an alert for the Guardian's inbox. FCM can be missed
+// (offline, dead token), so the inbox is the durable channel (FR-08). A failure
+// is logged, never returned: it must not break the alert response.
+func (s *EmergencyService) notifyInbox(ctx context.Context, hwID, notifType, title, detail string) {
+	if s.guardianNotification == nil {
+		return
+	}
+	if err := s.guardianNotification.Create(ctx, hwID, notifType, title, detail); err != nil {
+		log.Printf("[emergency] inbox insert failed (%s): %v", notifType, err)
+	}
+}
+
+// truncateRunes caps user-supplied text by characters, not bytes, so a
+// multi-byte symptom transcript cannot end mid-rune.
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
 }
 
 const emergencyAlertColumns = `id, heart_warrior_id, alert_type, alert_level, latitude, longitude, status, COALESCE(symptom_reported, ''), COALESCE(battery_level, 0), created_at`
@@ -74,6 +108,12 @@ func (s *EmergencyService) hwContextByUser(ctx context.Context, hwUserID string)
 // TriggerSOS records a Red Alert and pushes a high-priority FCM to the linked
 // Guardian. A fall-sourced SOS also writes fall_events (AGENTS.md <sos-flow>).
 func (s *EmergencyService) TriggerSOS(ctx context.Context, hwUserID string, req *model.SOSRequest) (*model.EmergencyAlert, error) {
+	// Fail fast, before any DB read: an unlisted account must not be able to
+	// probe this path, and the rule must be testable without a database.
+	if req.IsTest && !slices.Contains(s.testSOSUsers, hwUserID) {
+		return nil, ErrTestSOSNotAllowed
+	}
+
 	hw, err := s.hwContextByUser(ctx, hwUserID)
 	if err != nil {
 		return nil, err
@@ -82,6 +122,23 @@ func (s *EmergencyService) TriggerSOS(ctx context.Context, hwUserID string, req 
 	alertType := req.Source
 	if alertType == "" {
 		alertType = model.AlertTypeSOSManual
+	}
+
+	if req.IsTest {
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO fall_events_test (heart_warrior_id, latitude, longitude, battery_level, trial_label)
+			VALUES ($1, $2, $3, $4, $5)`,
+			hw.ProfileID, req.Latitude, req.Longitude, req.BatteryLevel, req.TrialLabel,
+		); err != nil {
+			return nil, fmt.Errorf("insert fall_events_test: %w", err)
+		}
+		// No emergency_alerts row and no FCM: a test trial must never wake a
+		// real Guardian or pollute production alert analytics.
+		return &model.EmergencyAlert{
+			HeartWarriorID: hw.ProfileID,
+			AlertType:      alertType,
+			AlertLevel:     "red",
+		}, nil
 	}
 
 	alert, err := scanEmergencyAlert(s.pool.QueryRow(ctx, `
@@ -108,7 +165,7 @@ func (s *EmergencyService) TriggerSOS(ctx context.Context, hwUserID string, req 
 		name = hw.FullName
 	}
 	if hw.GuardianID != nil {
-		_ = s.notification.SendToUsers(ctx, []string{*hw.GuardianID},
+		_ = s.notification.SendToUsers(ctx, []string{*hw.GuardianID}, hw.ProfileID,
 			"SOS Darurat", name+" membutuhkan bantuan segera.",
 			map[string]string{
 				"type":          "sos",
@@ -118,6 +175,8 @@ func (s *EmergencyService) TriggerSOS(ctx context.Context, hwUserID string, req 
 				"patient_name":  name,
 				"battery_level": strconv.Itoa(req.BatteryLevel),
 			}, "high")
+		s.notifyInbox(ctx, hw.ProfileID, model.NotificationSOS,
+			"SOS Darurat", name+" membutuhkan bantuan segera.")
 	}
 
 	return alert, nil
@@ -154,7 +213,7 @@ func (s *EmergencyService) TriggerYellowAlert(ctx context.Context, hwUserID stri
 	}
 
 	if hw.GuardianID != nil {
-		_ = s.notification.SendToUsers(ctx, []string{*hw.GuardianID},
+		_ = s.notification.SendToUsers(ctx, []string{*hw.GuardianID}, hw.ProfileID,
 			"Yellow Alert", hw.FullName+" melaporkan gejala pra-sinkop.",
 			map[string]string{
 				"type":       "yellow_alert",
@@ -163,6 +222,11 @@ func (s *EmergencyService) TriggerYellowAlert(ctx context.Context, hwUserID stri
 				"latitude":   formatCoord(req.Latitude),
 				"longitude":  formatCoord(req.Longitude),
 			}, "silent")
+		detail := "Heart Warrior melaporkan gejala pra-sinkop."
+		if req.Symptoms != "" {
+			detail = truncateRunes(req.Symptoms, 200)
+		}
+		s.notifyInbox(ctx, hw.ProfileID, model.NotificationYellowAlert, "Yellow Alert", detail)
 	}
 
 	return alert, nil
@@ -263,11 +327,72 @@ func (s *EmergencyService) RegisterFCMToken(ctx context.Context, userID, token s
 	return nil
 }
 
+// monitoringStoppedDedupeWindow bounds how often one Heart Warrior's
+// "monitoring stopped" report reaches the Guardian. The device can report
+// the same stop twice (the onDestroy hook and the watchdog both fire);
+// 5 minutes collapses those without hiding a genuinely new stop later.
+// Product default, not a research variable.
+const monitoringStoppedDedupeWindow = 5 * time.Minute
+
+// ReportMonitoringStopped tells the linked Guardian that the Heart Warrior's
+// FallGuard foreground service stopped without a logout (FR-26): from that
+// moment a fall would go undetected, so the Guardian must know.
+//
+// The caller is the Heart Warrior's own device; hwUserID comes from the JWT,
+// never from the request body, so a device can only report for itself.
+//
+// Two channels, deliberately independent: the persisted inbox row and the
+// FCM push. If the inbox INSERT fails (most likely: migration 017 not
+// applied yet, so the CHECK constraint rejects 'monitoring_stopped'), the
+// push is STILL sent — losing the bookkeeping row must not also lose the
+// safety alert. The failure is logged; it is not returned, because returning
+// it would make the device retry and push the Guardian again on every retry
+// (the dedupe below relies on that very row).
+func (s *EmergencyService) ReportMonitoringStopped(ctx context.Context, hwUserID string) (*model.MonitoringStoppedResult, error) {
+	hw, err := s.hwContextByUser(ctx, hwUserID)
+	if err != nil {
+		return nil, err
+	}
+	if hw.GuardianID == nil {
+		return &model.MonitoringStoppedResult{Reason: "no_guardian"}, nil
+	}
+
+	var recent bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM guardian_notifications
+			WHERE hw_id = $1 AND type = $2 AND created_at > $3
+		)`, hw.ProfileID, model.NotificationMonitoringStopped, time.Now().Add(-monitoringStoppedDedupeWindow),
+	).Scan(&recent); err != nil {
+		return nil, fmt.Errorf("check recent monitoring_stopped: %w", err)
+	}
+	if recent {
+		return &model.MonitoringStoppedResult{Reason: "duplicate"}, nil
+	}
+
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO guardian_notifications (guardian_id, hw_id, type, title, detail)
+		VALUES ($1, $2, $3, 'Pemantauan berhenti',
+		        'Deteksi jatuh di ponsel Heart Warrior tidak aktif. Minta Heart Warrior membuka aplikasi Valerion kembali.')`,
+		*hw.GuardianID, hw.ProfileID, model.NotificationMonitoringStopped,
+	); err != nil {
+		log.Printf("[emergency] monitoring_stopped inbox insert failed (is migration 017 applied?): %v", err)
+	}
+
+	_ = s.notification.SendToUsers(ctx, []string{*hw.GuardianID}, hw.ProfileID,
+		"Pemantauan berhenti",
+		hw.FullName+" tidak sedang dipantau. Deteksi jatuh tidak aktif.",
+		map[string]string{"type": model.NotificationMonitoringStopped, "hw_id": hw.ProfileID}, "high")
+
+	return &model.MonitoringStoppedResult{Notified: true}, nil
+}
+
 // RecordFallCancellation logs a fall detection the HW dismissed
 // ("SAYA BAIK-BAIK SAJA") before SOS was sent. cancelled_at defaults to
 // NOW() in the schema. Ground-truth data for Bab 4 fall-detection
 // evaluation — deliberately outside the SOS/emergency pipeline: no alert
-// row, no FCM, and not shown in the Guardian activity feed.
+// row and no FCM. It IS shown in the Guardian activity timeline as an
+// informational item (FR-05/FR-22, GuardianActivityService.GetActivityLog).
 func (s *EmergencyService) RecordFallCancellation(ctx context.Context, hwUserID string, detectedAt time.Time) (*model.FallCancellation, error) {
 	hwProfileID, err := heartWarriorProfileIDForUser(ctx, s.pool, hwUserID)
 	if err != nil {

@@ -28,6 +28,10 @@ func (h *EmergencyHandler) TriggerSOS(c *gin.Context) {
 	}
 
 	alert, err := h.emergencyService.TriggerSOS(c.Request.Context(), userID.(string), &req)
+	if errors.Is(err, service.ErrTestSOSNotAllowed) {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -114,6 +118,22 @@ func (h *EmergencyHandler) RegisterFCMToken(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "registered"})
 }
 
+// ReportMonitoringStopped backs POST /emergency/monitoring-stopped (FR-26):
+// the Heart Warrior's device reports that its FallGuard foreground service
+// stopped without a logout. Called natively (NativeSosClient), from the
+// service's onDestroy hook and from the 15-minute watchdog. No request body:
+// the reporter's identity is the JWT.
+func (h *EmergencyHandler) ReportMonitoringStopped(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+
+	result, err := h.emergencyService.ReportMonitoringStopped(c.Request.Context(), userID.(string))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "gagal mencatat pemantauan terhenti"})
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 // RecordFallCancellation backs POST /emergency/fall-cancelled. The Flutter
 // FallGuard provider calls this (best-effort) when HW dismisses a fall
 // countdown — it turns the previously silent client call into stored
@@ -136,8 +156,8 @@ func (h *EmergencyHandler) RecordFallCancellation(c *gin.Context) {
 }
 
 // GetFallCancellations backs GET /emergency/fall-cancelled — the HW's own
-// dismissed-detection log for Bab 4 analysis. Internal data, not part of
-// the Guardian activity feed.
+// dismissed-detection log for Bab 4 analysis. The Guardian sees the same
+// rows through GET /guardian/activity-log (FR-05/FR-22), not this endpoint.
 func (h *EmergencyHandler) GetFallCancellations(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 

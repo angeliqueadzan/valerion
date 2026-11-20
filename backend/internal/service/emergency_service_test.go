@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,6 +58,21 @@ func TestSOSRequest_CoordinateValidation(t *testing.T) {
 // migration 012_nullable_emergency_location.sql actually being applied —
 // skips with a clear message otherwise, so `go test ./...` stays green
 // before Izuku runs it, and starts enforcing this automatically once he does.
+// TestTriggerSOS_TestFlagGated proves is_test is rejected before any DB read
+// for an account that is not in TEST_SOS_USER_IDS. The pool is deliberately
+// nil: a regression that moves the check after the DB lookup would panic here
+// instead of silently allowing the call.
+func TestTriggerSOS_TestFlagGated(t *testing.T) {
+	svc := NewEmergencyService(nil, nil, nil, nil)
+
+	_, err := svc.TriggerSOS(context.Background(), "unlisted-user", &model.SOSRequest{
+		IsTest: true,
+	})
+	if !errors.Is(err, ErrTestSOSNotAllowed) {
+		t.Fatalf("expected ErrTestSOSNotAllowed, got: %v", err)
+	}
+}
+
 func TestTriggerSOS_NullLocation(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -76,7 +92,7 @@ func TestTriggerSOS_NullLocation(t *testing.T) {
 	// nil *messaging.Client is the existing dev-mode path (notification_service.go
 	// logs instead of sending when fcm == nil) — safe to use here.
 	notification := NewNotificationService(pool, nil)
-	svc := NewEmergencyService(pool, notification)
+	svc := NewEmergencyService(pool, notification, NewGuardianNotificationService(pool, ""), nil)
 
 	_, hwUserID, _ := seedGuardianAndHW(t, pool)
 
