@@ -116,7 +116,9 @@ func (h *SavedLocationHandler) UpdateHWLocation(c *gin.Context) {
 	// FR-08 low-battery category. hw_locations is the source of truth, so the
 	// server decides here instead of trusting a client-side counter. Failure
 	// is logged only: a low battery must never fail the location update.
-	if req.BatteryLevel != nil && *req.BatteryLevel <= 15 && h.guardianNotification != nil {
+	// Threshold comes from the service constant (audit M-9: the 15 was
+	// duplicated here and would drift from the dedupe logic below it).
+	if req.BatteryLevel != nil && *req.BatteryLevel <= service.LowBatteryThreshold && h.guardianNotification != nil {
 		if err := h.guardianNotification.MaybeNotifyLowBattery(
 			c.Request.Context(), userID.(string), *req.BatteryLevel); err != nil {
 			log.Printf("[location] low-battery notification failed: %v", err)

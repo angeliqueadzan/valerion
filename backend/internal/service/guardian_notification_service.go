@@ -13,11 +13,13 @@ import (
 	"github.com/angelique/valerion-backend/internal/model"
 )
 
-// lowBatteryThreshold and lowBatteryRepeatWindow are product defaults, not
+// LowBatteryThreshold and lowBatteryRepeatWindow are product defaults, not
 // research variables: a Guardian gets one warning per 6 hours while the HW's
 // battery stays low, instead of one per location PATCH (every 1-5 minutes).
+// LowBatteryThreshold is exported because the PATCH handler gates the call on
+// the same number (audit M-9: two sources for one threshold will drift).
 const (
-	lowBatteryThreshold    = 15
+	LowBatteryThreshold    = 15
 	lowBatteryRepeatWindow = "6 hours"
 )
 
@@ -70,7 +72,7 @@ func (s *GuardianNotificationService) Create(ctx context.Context, hwID, notifTyp
 // PATCHes racing each other cannot produce two rows. hw_locations is the
 // source of truth for battery; the client never writes this notification type.
 func (s *GuardianNotificationService) MaybeNotifyLowBattery(ctx context.Context, hwUserID string, level int) error {
-	if level > lowBatteryThreshold {
+	if level > LowBatteryThreshold {
 		return nil
 	}
 
