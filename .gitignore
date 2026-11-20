@@ -43,6 +43,7 @@ docs/*
 !docs/revisi-naskah-ta.md
 !docs/checklist-uji-perangkat.md
 !docs/laporan-semalam.md
+!docs/keputusan-pending.md
 
 # IDE
 .vscode/
