@@ -65,9 +65,10 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	// SOS / fall alerts (Red). lat/lng are *float64 — emergency_alerts.latitude/
 	// longitude are nullable since migration 012 (a GPS-less SOS is valid, see
 	// B3 in the audit report); scanning into a non-pointer float64 here would
-	// error on the first such row.
+	// error on the first such row. The row id feeds item 3's deterministic
+	// sort tie-breaker.
 	sosRows, err := s.pool.Query(ctx,
-		`SELECT alert_type, latitude, longitude, status, created_at
+		`SELECT id, alert_type, latitude, longitude, status, created_at
 		 FROM emergency_alerts
 		 WHERE heart_warrior_id = $1 AND alert_type IN ('sos_manual', 'sos_auto_voice', 'fall_detected')
 		   AND created_at >= $2
@@ -80,7 +81,7 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 		var alertType, status string
 		var lat, lng *float64
 		var t model.ActivityItem
-		if err := sosRows.Scan(&alertType, &lat, &lng, &status, &t.Timestamp); err != nil {
+		if err := sosRows.Scan(&t.ID, &alertType, &lat, &lng, &status, &t.Timestamp); err != nil {
 			sosRows.Close()
 			return nil, err
 		}
@@ -103,7 +104,7 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 
 	// Yellow Alerts
 	yellowRows, err := s.pool.Query(ctx,
-		`SELECT COALESCE(symptoms, ''), created_at
+		`SELECT id, COALESCE(symptoms, ''), created_at
 		 FROM yellow_alert_logs
 		 WHERE heart_warrior_id = $1 AND created_at >= $2
 		 ORDER BY created_at DESC`, hwID, since,
@@ -113,7 +114,7 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	}
 	for yellowRows.Next() {
 		var t model.ActivityItem
-		if err := yellowRows.Scan(&t.Detail, &t.Timestamp); err != nil {
+		if err := yellowRows.Scan(&t.ID, &t.Detail, &t.Timestamp); err != nil {
 			yellowRows.Close()
 			return nil, err
 		}
@@ -131,7 +132,7 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	// deliberately not shown as two separate times — the Guardian only needs
 	// to know a detection happened and was dismissed by the patient.
 	cancelRows, err := s.pool.Query(ctx,
-		`SELECT cancelled_at
+		`SELECT id, cancelled_at
 		 FROM fall_cancellations
 		 WHERE heart_warrior_id = $1 AND cancelled_at >= $2
 		 ORDER BY cancelled_at DESC`, hwID, since,
@@ -141,7 +142,7 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	}
 	for cancelRows.Next() {
 		var t model.ActivityItem
-		if err := cancelRows.Scan(&t.Timestamp); err != nil {
+		if err := cancelRows.Scan(&t.ID, &t.Timestamp); err != nil {
 			cancelRows.Close()
 			return nil, err
 		}
@@ -184,11 +185,24 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 			t.Detail = "Tepat waktu"
 			t.Timestamp = d.RecordedAt
 		}
+		// Item 3: derived events have no row id — the schedule id is the
+		// stable per-schedule tie-breaker key.
+		t.ID = d.ScheduleID
 		items = append(items, t)
 	}
 
-	sort.Slice(items, func(i, j int) bool {
-		return items[i].Timestamp.After(items[j].Timestamp)
+	// Item 3: deterministic order, newest first. Equal timestamps (two events
+	// in one request burst, seeded Bab 4 rows) break by type, then by source
+	// row id — previously a single-key sort left ties in query order, which
+	// could reorder between two calls.
+	sort.SliceStable(items, func(i, j int) bool {
+		if !items[i].Timestamp.Equal(items[j].Timestamp) {
+			return items[i].Timestamp.After(items[j].Timestamp)
+		}
+		if items[i].Type != items[j].Type {
+			return items[i].Type < items[j].Type
+		}
+		return items[i].ID < items[j].ID
 	})
 
 	return items, nil
