@@ -114,3 +114,21 @@ arsitektur multi-peran, serta pengelolaan data lokasi—tersaji pada Tabel 3.2."
 - [ ] B.5 tiga lokasi evidence integrity
 - [ ] C1 kalimat widget di FR-06; C2 NFR-11; referensi "FR-17"→"FR-06" di batasan
 - [ ] Grep akhir: tidak ada lagi "Morning Check-in", "FR-19" lama (pairing TA), "FR-17" lama (widget), rumus "M<0,3G", atau "dibagikan atau diekspor"
+
+## D. Dokumentasi periode Laporan Klinis (tambahan 2026-11-22, item 6)
+
+Lokasi: Bab 3, paragraf FR-12 / Laporan Klinis (dan kalimat filter
+"mingguan atau bulanan" bila ada di Bab 4 saat menulis hasil).
+
+Teks yang perlu ditambahkan/dipertegas di naskah: filter "Bulan" pada Laporan
+Klinis adalah **jendela bergulir 30 hari terakhir** (rolling 30 days, berakhir
+hari ini), **bukan bulan kalender**. Filter "Minggu" = 7 hari terakhir
+(bergulir). Alasan desain: laporan menjawab "kondisi kepatuhan 30 hari
+terakhir" yang dibutuhkan dokter saat kunjungan kontrol, tanpa menambah
+logika batas bulan kalender; grid menampilkan tanggal aktual sehingga
+pembaca tetap melihat rentang persisnya.
+
+Implikasi penulisan di Bab 4: jangan menulis "per bulan" atau "per bulan
+kalender" untuk filter ini; tulis "per 30 hari terakhir (rolling)". Dicatat
+pula di kode: `medication_service.go::GetReport` dan
+`clinical_report_screen.dart` (komentar PERIOD SEMANTICS).

@@ -10,6 +10,12 @@ import 'guardian_medication_screen.dart';
 /// FR-12 Laporan Klinis: one screen for both roles. A Guardian passes the
 /// selected Heart Warrior; a Heart Warrior passes nothing and reads its own
 /// report (the backend decides from the JWT role).
+///
+/// PERIOD SEMANTICS (item 6, audit M-8 — documented, behaviour unchanged):
+/// the "Bulan" segment maps to period=month, which the backend implements as
+/// a ROLLING 30-DAY window ending today — NOT the calendar month. The label
+/// "bulan ini" in the summary reads as "30 hari terakhir" semantically. See
+/// docs/revisi-naskah-ta.md §Dokumentasi periode Laporan Klinis.
 class ClinicalReportScreen extends StatefulWidget {
   final String? heartWarriorId;
   final String? heartWarriorName;

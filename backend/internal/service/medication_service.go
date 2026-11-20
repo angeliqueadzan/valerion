@@ -454,6 +454,13 @@ func (s *MedicationService) GetAdherenceInstruction(ctx context.Context, userID,
 // HW (HW role), or for one HW linked to the calling Guardian (Guardian role —
 // heartWarriorID is required and ownership is checked). period is "week"
 // (default) or "month".
+//
+// PERIOD SEMANTICS (item 6, audit M-8): "month" means a ROLLING 30-DAY window
+// ending today — NOT the calendar month. This is deliberate (no month-boundary
+// logic to maintain, the grid answers "the last 30 days" which is what a
+// doctor wants at a kontrol visit) and must be described as such in the
+// thesis text — see docs/revisi-naskah-ta.md §Dokumentasi periode Laporan
+// Klinis. The Flutter filter label "Bulan" maps to this rolling window.
 func (s *MedicationService) GetReport(ctx context.Context, userID, role, heartWarriorID, period string) (*model.AdherenceReport, error) {
 	var hwID string
 	var err error
