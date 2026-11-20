@@ -16,8 +16,14 @@
 - **Rekomendasi:** (a), plus Yellow Alert ikut (satu kolom `emergency_alerts`
   menaunggi keduanya); nama migrasi `019_sos_client_event_id.sql` (tidak
   bentrok dengan `019_device_tokens.sql` opsi C yang tidak pernah ditulis).
-- **Status:** desain lengkap ada di percakapan 2026-11-21; menunggu
-  persetujuan sebelum migrasi ditulis (aturan: migrasi butuh keputusan Izuku).
+- **Status: DISETUJUI 2026-11-22 dengan dua perubahan wajib** — unique index
+  memakai (heart_warrior_id, client_event_id) dan kolom `notified_at` dengan
+  aturan rescue (duplikat NULL → re-dispatch; duplikat terisi → suppress).
+  **Diimplementasikan:** migrasi `3e1d1e5` (file, BELUM dijalankan),
+  backend `6d2e641`, Dart `8e62e60`, native `d1df35f`.
+  **Sisa aksi Izuku:** jalankan migrasi 019 SEBELUM deploy backend baru
+  (langkah persis di `docs/laporan-semalam.md` §Migrasi 019), lalu jalankan
+  `go test ./internal/service/ -run "Dedupe|SameId" -v` untuk menegakkan.
 
 ## 2. Migrasi 015 belum di-apply di DB dev
 

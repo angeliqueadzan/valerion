@@ -107,8 +107,63 @@ Total commit `cafcf80..HEAD` saat laporan ini ditulis: **31**.
 
 ## Sengaja tidak dikerjakan (keputusan Izuku)
 
-S-4 dedupe SOS (desain menunggu persetujuan — lihat
-`docs/keputusan-pending.md`), S-1 enkripsi transkrip (butuh migrasi),
-dataset evaluasi v2, refactor detektor jatuh, revisi naskah TA. Plus dua
-pesan commit dengan cacat kosmetik menunggu reword manual
-(`b96563f`, `bc4c2c4` — juga di keputusan-pending).
+S-1 enkripsi transkrip (butuh migrasi), dataset evaluasi v2, refactor
+detektor jatuh, revisi naskah TA. Plus dua pesan commit dengan cacat kosmetik
+menunggu reword manual (`b96563f`, `bc4c2c4` — juga di keputusan-pending).
+S-4 dedupe SOS: **desain disetujui 2026-11-22 dan dieksekusi** — lihat
+bagian berikut.
+
+---
+
+## Langkah 5e — dedupe SOS/Yellow (eksekusi 2026-11-22)
+
+Desain disetujui dengan dua perubahan wajib yang keduanya diimplementasikan:
+(a) **tanpa jendela waktu** — dedupe by id; (b) **Yellow Alert ikut**;
+(c) nama migrasi `019_sos_client_event_id.sql`; plus dua ketentuan tambahan:
+unique index memakai **(heart_warrior_id, client_event_id)** (id satu pasien
+tidak pernah menelan pasien lain) dan kolom **`notified_at`** dengan aturan
+rescue (duplikat + notified_at NULL → dispatch diulang; duplikat + notified_at
+terisi → ditekan sepenuhnya; dua kategori log terpisah).
+
+| Commit | Isi | Verifikasi |
+|---|---|---|
+| `3e1d1e5` | Migrasi 019 — **file saja, tidak dijalankan**; idempotent (IF NOT EXISTS semua) | — (file SQL) |
+| `6d2e641` | Backend: `TriggerSOS` + `TriggerYellowAlert` dengan `ON CONFLICT (heart_warrior_id, client_event_id) DO NOTHING`, read-back ter-scoping pasien yang sama, rescue rule `notified_at`, `markAlertNotified` best-effort; model `client_event_id` (max=128) + flag respons `duplicate`; 5 test DB-dependent | `gofmt`/`build`/`vet` bersih; `go test ./...` ok; 5 test dedupe **SKIP** (migrasi 019 belum di-apply — mulai menegakkan setelah di-apply) |
+| `8e62e60` | Dart: id dibuat sekali per alert logis (Random.secure + salt, tanpa dependency baru), dipakai ulang di retry in-provider, payload antrean offline, dan flush; Yellow Alert id per panggilan; ApiService param test seam | analyze bersih; `flutter test` **126 pass + 1 skip**; 4 test baru lulus |
+| `d1df35f` | Native: `NativeSosClient.sendSos` param `clientEventId` (default UUID baru per panggilan) + `newClientEventId()`; `NativeFallCountdown.expire()` membuat **satu id sebelum loop 3 percobaan** dan memakainya di semua attempt. `NativeFallDetector.kt`, `fall_detector.dart`, `FallGuardService.kt` tidak disentuh | analyze bersih; test 126 pass + 1 skip; **APK build sukses** |
+
+### Migrasi 019 — langkah persis untuk Izuku (agen tidak menjalankan)
+
+1. **URUTAN WAJIB: jalankan migrasi ini SEBELUM men-deploy backend versi ini.**
+   Backend baru mengirim kolom `client_event_id` pada INSERT — di atas DB
+   tanpa 019, setiap SOS/Yellow ber-id akan gagal 500 (fail loudly, bukan salah
+   simpan). Urutan aman: migrasi → deploy backend. Kalau backend baru sudah
+   tak sengaja berjalan duluan, cukup jalankan migrasi segera; SOS yang
+   tertahan di antrean offline klien akan meng-flush sendiri setelahnya.
+2. Buka SQL tool ke **database yang sama** dengan yang dipakai backend
+   (`DATABASE_URL` di `backend/.env`).
+3. Jalankan isi `backend/migrations/019_sos_client_event_id.sql` apa adanya —
+   tiga statement, semuanya idempotent (aman diulang):
+   `ADD COLUMN IF NOT EXISTS client_event_id TEXT`,
+   `ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ`,
+   `CREATE UNIQUE INDEX IF NOT EXISTS ux_emergency_alerts_patient_client_event
+   ON emergency_alerts (heart_warrior_id, client_event_id) WHERE client_event_id IS NOT NULL`.
+4. Verifikasi:
+   ```sql
+   SELECT column_name FROM information_schema.columns
+    WHERE table_name = 'emergency_alerts'
+      AND column_name IN ('client_event_id', 'notified_at');          -- 2 baris
+   SELECT indexname FROM pg_indexes
+    WHERE indexname = 'ux_emergency_alerts_patient_client_event';    -- 1 baris
+   ```
+5. Deploy backend versi ini, lalu tegakkan test dedupe:
+   `go test ./internal/service/ -run "Dedupe|SameId" -v` — lima test yang
+   semalam SKIP kini wajib lulus.
+6. Tidak perlu backfill; tidak ada perubahan pada baris lama (NULL = di luar
+   dedupe). Perilaku klien lama tidak berubah.
+
+### Tambahan pada daftar "tidak bisa diverifikasi tanpa perangkat"
+
+- Perilaku dedupe/rescue nyata di perangkat (retry dengan jaringan
+  terputus-nyambung, flush antrean lintas restart) — **Not measured**; test
+  dedupe backend baru menegakkan setelah 019 di-apply.
