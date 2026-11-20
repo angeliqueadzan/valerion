@@ -73,15 +73,56 @@ func Classify(transcript string) string {
 
 	for _, group := range intentPriority {
 		for _, kw := range group.keywords {
-			for _, w := range words {
-				if levenshtein(w, kw) <= levenshteinTolerance {
-					return group.intent
-				}
+			if fuzzyKeywordMatch(words, kw) {
+				return group.intent
 			}
 		}
 	}
 
 	return IntentTidakDikenal
+}
+
+// fuzzyKeywordMatch is the fuzzy phase of Classify (item 5): a keyword
+// matches when every word of it fuzzy-matches (Levenshtein <= 2) a distinct
+// transcript token, scanned left-to-right in keyword order — greedy and
+// deterministic; filler tokens BETWEEN keyword words are skipped (real STT
+// inserts pauses/fillers mid-phrase: "tidak bisa ... bangun" is still a
+// match). Single-word keywords keep the old token-level behaviour exactly.
+//
+// Why this exists: the previous fuzzy phase compared one transcript token
+// against the WHOLE keyword, so a multi-word keyword like "tidak bisa bangun"
+// (whole-phrase length is always >> the tolerance) could never match in the
+// fuzzy phase at all — the baseline was artificially weaker than its own
+// keyword lists. The exact Contains phase above still handles verbatim
+// multi-word phrases; this fixes the STT-noise case where one word of a
+// phrase comes back mistyped.
+//
+// Known pre-existing quirk (out of scope here, visible to fixtures): the
+// SHORT single-word keywords fuzzy-collide with common tokens — "saya"≈
+// "dada" (DARURAT, distance 2) and "apa"≈"anak" (BANTUAN) — and intent
+// priority means DARURAT wins those. Keyword lists are Bab 3 artifacts; do
+// not tune them without Izuku.
+func fuzzyKeywordMatch(words []string, kw string) bool {
+	kwWords := strings.Fields(kw)
+	if len(kwWords) == 0 {
+		return false
+	}
+	if len(kwWords) == 1 {
+		for _, w := range words {
+			if levenshtein(w, kwWords[0]) <= levenshteinTolerance {
+				return true
+			}
+		}
+		return false
+	}
+
+	matched := 0 // next keyword word to satisfy
+	for _, w := range words {
+		if matched < len(kwWords) && levenshtein(w, kwWords[matched]) <= levenshteinTolerance {
+			matched++
+		}
+	}
+	return matched == len(kwWords)
 }
 
 func normalize(s string) string {

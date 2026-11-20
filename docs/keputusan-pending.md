@@ -43,6 +43,19 @@
 - **Rekomendasi:** `git rebase -i cafcf80` → `reword` keduanya (aman sebelum
   push; repo belum di-push).
 
+## 3b. Baseline keyword perlu dijalankan ulang setelah fix fuzzy (item 5)
+
+- **Perubahan (2026-11-22):** fase fuzzy `Classify` baseline kini match
+  keyword multi-kata per kata (greedy in-order) — sebelumnya multi-kata tidak
+  pernah bisa match fuzzy sehingga baseline lemah secara artifisial. Prompt
+  Vale v1 dan SHA-256 yang ter-pin **tidak disentuh**.
+- **Konsekuensi:** angka baseline lama (jika sudah dicatat di laporan
+  apa pun, termasuk run 2026-10-29) **tidak lagi mewakili baseline ini** —
+  jalankan ulang `cmd/eval` baseline pada dataset final sebelum menulis
+  perbandingan LLM vs baseline di Bab 4.
+- **Rekomendasi:** jadikan "re-run baseline" bagian tetap dari prosedur run
+  Bab 4 (dieksekusi bersamaan dengan dataset v2 yang juga belum dibangun).
+
 ## 4. Enkripsi kolom transkrip (S-1) — butuh migrasi
 
 - **Pilihan:** enkripsi `voice_command_logs.transcript` +
