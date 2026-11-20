@@ -45,6 +45,7 @@ docs/*
 !docs/laporan-semalam.md
 !docs/keputusan-pending.md
 !docs/desain-s1-enkripsi-transkrip.md
+!docs/runbook-migrasi-019.md
 
 # IDE
 .vscode/

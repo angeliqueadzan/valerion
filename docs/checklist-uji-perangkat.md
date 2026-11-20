@@ -6,6 +6,26 @@
 > diduplikasi: `hasil-testing/nfr/NFR-02_latensi-fcm.md`,
 > `tools/nfr02_capture.sh`, `tools/nfr03_uptime.sh`.
 
+## Metadata wajib per uji (reproduksibilitas — isi SEMUA baris untuk SETIAP
+## pengujian yang dijalankan, di sesi mana pun, bukan hanya sesi pertama)
+
+| Field | Cara mengambil | Uji 1 | Uji 2 | Uji 3 |
+|---|---|---|---|---|
+| Tanggal & jam mulai–selesai | jam perangkat + catatan manual | ____________ | ____________ | ____________ |
+| Hash commit aplikasi (`git rev-parse --short HEAD` di repo) | terminal | ____________ | ____________ | ____________ |
+| Hash commit backend (repo yang sama) | terminal | ____________ | ____________ | ____________ |
+| Model perangkat HW | Settings → About / `adb shell getprop ro.product.model` | ____________ | ____________ | ____________ |
+| Versi Android HW | `adb shell getprop ro.build.version.release` | ____________ | ____________ | ____________ |
+| Level baterai awal HW | `adb shell dumpsys battery \| grep level` | ____________ | ____________ | ____________ |
+| Kondisi jaringan HW (Wi-Fi/seluler + sinyal) | ikon status + speed test singkat (kualitas: baik/sedang/buruk) | ____________ | ____________ | ____________ |
+| Model & versi Android perangkat Guardian | sama seperti HW | ____________ | ____________ | ____________ |
+| Backend berjalan di (host, mode kredensial) | catatan deploy | ____________ | ____________ | ____________ |
+| Mode pengujian khusus (is_test? layar mati? Doze?) | dari langkah uji | ____________ | ____________ | ____________ |
+
+Aturan: satu baris metadata per percobaan pengukuran (bukan per sesi) —
+baterai dan jaringan bisa berubah di tengah sesi 8 jam. Uji yang barisnya
+tidak lengkap **tidak boleh dikutip sebagai angka di naskah**.
+
 ## Info sesi (isi sebelum mulai)
 
 | Field | Isi |
