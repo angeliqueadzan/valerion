@@ -9,6 +9,10 @@ class MedicationSchedule {
   final String mealTiming; // before_meal | after_meal | with_meal | anytime
   final String fallRiskLevel; // none | low | medium | high
 
+  /// FR-09 "golongan obat": free text, optional. Null when the Guardian never
+  /// filled it (the backend stores it encrypted).
+  final String? drugClass;
+
   const MedicationSchedule({
     required this.id,
     required this.heartWarriorId,
@@ -17,6 +21,7 @@ class MedicationSchedule {
     required this.times,
     required this.mealTiming,
     this.fallRiskLevel = 'none',
+    this.drugClass,
   });
 
   String get mealTimingLabel {
@@ -41,6 +46,7 @@ class MedicationSchedule {
       times: (json['times'] as List?)?.map((e) => e.toString()).toList() ?? const [],
       mealTiming: json['meal_timing'] ?? 'anytime',
       fallRiskLevel: json['fall_risk_level'] ?? 'none',
+      drugClass: (json['drug_class'] as String?)?.trim(),
     );
   }
 }

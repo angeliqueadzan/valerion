@@ -44,6 +44,50 @@ func (h *MedicationHandler) CreateSchedule(c *gin.Context) {
 	c.JSON(http.StatusCreated, schedule)
 }
 
+// UpdateSchedule backs PUT /medications/:id (RoleMiddleware guardian). No
+// heart_warrior_id param: the schedule ID identifies the patient, and the
+// service only matches schedules of HWs linked to the caller.
+func (h *MedicationHandler) UpdateSchedule(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+
+	var req model.CreateMedicationScheduleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	schedule, err := h.medicationService.UpdateSchedule(c.Request.Context(), userID.(string), c.Param("id"), &req)
+	if err != nil {
+		c.JSON(medicationWriteStatus(err), gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, schedule)
+}
+
+// DeleteSchedule backs DELETE /medications/:id (RoleMiddleware guardian).
+func (h *MedicationHandler) DeleteSchedule(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+
+	if err := h.medicationService.DeleteSchedule(c.Request.Context(), userID.(string), c.Param("id")); err != nil {
+		c.JSON(medicationWriteStatus(err), gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
+}
+
+// medicationWriteStatus maps the service's domain errors to HTTP statuses.
+func medicationWriteStatus(err error) int {
+	switch {
+	case errors.Is(err, service.ErrMedicationScheduleNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, service.ErrInvalidDoseTime),
+		errors.Is(err, service.ErrDrugClassTooLong):
+		return http.StatusBadRequest
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
 // GetSchedules backs GET /medications. For a Guardian caller, heart_warrior_id
 // is required as a query param — a Guardian may have more than one linked HW.
 func (h *MedicationHandler) GetSchedules(c *gin.Context) {
@@ -61,6 +105,25 @@ func (h *MedicationHandler) GetSchedules(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": schedules})
+}
+
+// GetTodayStatus backs GET /medications/today (FR-21). Same scoping rules as
+// GetSchedules: a Guardian must pass heart_warrior_id; a HW uses its own.
+func (h *MedicationHandler) GetTodayStatus(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+	role, _ := c.Get("role")
+	heartWarriorID := c.Query("heart_warrior_id")
+
+	status, err := h.medicationService.GetTodayStatus(c.Request.Context(), userID.(string), role.(string), heartWarriorID)
+	if err != nil {
+		if errors.Is(err, service.ErrNotLinkedToGuardian) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, status)
 }
 
 func (h *MedicationHandler) RecordAdherence(c *gin.Context) {

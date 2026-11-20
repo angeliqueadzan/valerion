@@ -25,7 +25,28 @@ type MedicationSchedule struct {
 	Times          []string  `json:"times"` // "HH:MM" 24h local, stored as text[]
 	MealTiming     string    `json:"meal_timing"`
 	FallRiskLevel  string    `json:"fall_risk_level"`
+	DrugClass      *string   `json:"drug_class,omitempty"` // FR-09 free text, encrypted
 	CreatedAt      time.Time `json:"created_at"`
+}
+
+// TodayDose is one scheduled slot today with its derived status (FR-21, D3).
+// It deliberately omits drug_class: the dashboard card shows the medication
+// name and dose only, so the field never has to travel through the
+// time-sensitive dose pipeline.
+type TodayDose struct {
+	ScheduleID     string    `json:"schedule_id"`
+	MedicationName string    `json:"medication_name"`
+	Dose           string    `json:"dose"`
+	SlotAt         time.Time `json:"slot_at"`
+	Status         string    `json:"status"` // on_time | late | missed | pending
+}
+
+// TodayMedicationStatus backs the Guardian dashboard card: all of today's
+// slots, sorted by slot time, plus counts for the summary line.
+type TodayMedicationStatus struct {
+	Date    string         `json:"date"` // YYYY-MM-DD, server-local
+	Slots   []TodayDose    `json:"slots"`
+	Summary map[string]int `json:"summary"` // taken, late, missed, pending, total
 }
 
 type CreateMedicationScheduleRequest struct {
@@ -34,6 +55,9 @@ type CreateMedicationScheduleRequest struct {
 	Times          []string `json:"times" binding:"required,min=1,dive,required"`
 	MealTiming     string   `json:"meal_timing" binding:"required,oneof=before_meal after_meal with_meal anytime"`
 	FallRiskLevel  string   `json:"fall_risk_level" binding:"omitempty,oneof=none low medium high"`
+	// FR-09 "golongan": free text, optional. Length is validated in the
+	// service by rune count (the column is BYTEA, so SQL cannot enforce it).
+	DrugClass *string `json:"drug_class"`
 }
 
 // RecordAdherenceRequest confirms one dose. ScheduledFor identifies the slot

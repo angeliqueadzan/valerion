@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../model/medication.dart';
 import '../../provider/medication_provider.dart';
+import '../guardian/clinical_report_screen.dart';
 import 'medication_reminder_overlay.dart';
 
 /// Heart Warrior medication view. The HW can ONLY confirm doses — there is no
@@ -108,7 +109,20 @@ class _MedicationScreenState extends State<MedicationScreen> {
 
     return Scaffold(
       backgroundColor: ValerionTheme.softWhite,
-      appBar: AppBar(title: const Text('Obat Saya')),
+      appBar: AppBar(
+        title: const Text('Obat Saya'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const ClinicalReportScreen())),
+            child: const Text('Laporan',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white)),
+          ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: provider.fetchSchedules,
         child: Builder(

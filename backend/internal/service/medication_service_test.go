@@ -252,3 +252,104 @@ func TestCreateSchedule_MedicationNameDoseEncrypted(t *testing.T) {
 		t.Error("created schedule not found in GetSchedules result")
 	}
 }
+
+func TestValidateDoseTimes(t *testing.T) {
+	cases := []struct {
+		name    string
+		times   []string
+		wantErr bool
+	}{
+		{"valid slots", []string{"00:00", "08:30", "23:59"}, false},
+		{"empty list", nil, false}, // min=1 is enforced by request binding
+		{"hour out of range", []string{"24:00"}, true},
+		{"minute out of range", []string{"08:60"}, true},
+		{"not zero-padded", []string{"8:00"}, true},
+		{"12h clock suffix", []string{"08:00 PM"}, true},
+		{"not a time", []string{"pagi"}, true},
+		{"one bad slot among good ones", []string{"08:00", "8.30"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateDoseTimes(tc.times)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("validateDoseTimes(%v) error = %v, wantErr %v", tc.times, err, tc.wantErr)
+			}
+			if err != nil && !errors.Is(err, ErrInvalidDoseTime) {
+				t.Fatalf("expected ErrInvalidDoseTime, got %v", err)
+			}
+		})
+	}
+}
+
+// TestUpdateDeleteSchedule_OwnershipScoping guards the D1 lesson on the write
+// side: a Guardian must not be able to edit or delete another Guardian's
+// patient's schedule by guessing its ID. Gated on migration 014 like the
+// encryption test above (UpdateSchedule writes pgcrypto bytea).
+func TestUpdateDeleteSchedule_OwnershipScoping(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+
+	var dataType string
+	err := pool.QueryRow(ctx,
+		`SELECT data_type FROM information_schema.columns
+		 WHERE table_name = 'medication_schedules' AND column_name = 'medication_name'`,
+	).Scan(&dataType)
+	if err != nil || dataType != "bytea" {
+		t.Skip("migration 014_encrypt_health_columns.sql not applied yet on this DB — skipping")
+	}
+
+	svc := NewMedicationService(pool, testEncryptionKey)
+	guardianA, _, hwAProfileID := seedGuardianAndHW(t, pool)
+	guardianB, _, _ := seedGuardianAndHW(t, pool)
+	scheduleA := seedSchedule(t, pool, hwAProfileID)
+
+	edit := &model.CreateMedicationScheduleRequest{
+		MedicationName: "Bisoprolol",
+		Dose:           "5mg",
+		Times:          []string{"07:00"},
+		MealTiming:     "after_meal",
+	}
+
+	t.Run("unrelated Guardian cannot update", func(t *testing.T) {
+		if _, err := svc.UpdateSchedule(ctx, guardianB, scheduleA, edit); !errors.Is(err, ErrMedicationScheduleNotFound) {
+			t.Fatalf("expected ErrMedicationScheduleNotFound, got %v", err)
+		}
+	})
+
+	t.Run("unrelated Guardian cannot delete", func(t *testing.T) {
+		if err := svc.DeleteSchedule(ctx, guardianB, scheduleA); !errors.Is(err, ErrMedicationScheduleNotFound) {
+			t.Fatalf("expected ErrMedicationScheduleNotFound, got %v", err)
+		}
+	})
+
+	t.Run("owning Guardian updates", func(t *testing.T) {
+		got, err := svc.UpdateSchedule(ctx, guardianA, scheduleA, edit)
+		if err != nil {
+			t.Fatalf("UpdateSchedule: %v", err)
+		}
+		if got.MedicationName != edit.MedicationName || got.Dose != edit.Dose ||
+			len(got.Times) != 1 || got.Times[0] != "07:00" || got.MealTiming != edit.MealTiming {
+			t.Fatalf("update not applied: %+v", got)
+		}
+		if got.FallRiskLevel != "none" {
+			t.Errorf("omitted fall_risk_level must keep stored value, got %q", got.FallRiskLevel)
+		}
+	})
+
+	t.Run("invalid dose time is rejected before any write", func(t *testing.T) {
+		bad := *edit
+		bad.Times = []string{"25:00"}
+		if _, err := svc.UpdateSchedule(ctx, guardianA, scheduleA, &bad); !errors.Is(err, ErrInvalidDoseTime) {
+			t.Fatalf("expected ErrInvalidDoseTime, got %v", err)
+		}
+	})
+
+	t.Run("owning Guardian deletes, second delete is not found", func(t *testing.T) {
+		if err := svc.DeleteSchedule(ctx, guardianA, scheduleA); err != nil {
+			t.Fatalf("DeleteSchedule: %v", err)
+		}
+		if err := svc.DeleteSchedule(ctx, guardianA, scheduleA); !errors.Is(err, ErrMedicationScheduleNotFound) {
+			t.Fatalf("expected ErrMedicationScheduleNotFound on repeat, got %v", err)
+		}
+	})
+}

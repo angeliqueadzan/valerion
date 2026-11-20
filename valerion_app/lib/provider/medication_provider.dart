@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import '../model/adherence_report.dart';
 import '../model/medication.dart';
+import '../model/today_medication.dart';
 import '../service/api_service.dart';
+import '../service/medication_reminder_service.dart';
 
 /// MedAlert state. Fully deterministic — no AI anywhere in this module
 /// (AGENTS.md <medalert>).
@@ -25,6 +30,9 @@ class MedicationProvider extends ChangeNotifier {
       final list = resp['data'] as List? ?? [];
       _schedules =
           list.map((e) => MedicationSchedule.fromJson(e as Map<String, dynamic>)).toList();
+      // Keep the device's scheduled reminders equal to the server's list.
+      // Only on success: a failed fetch must not wipe working reminders.
+      unawaited(MedicationReminderService.sync(_schedules));
     } on ApiException catch (e) {
       _error = e.message;
     } catch (_) {
@@ -34,22 +42,31 @@ class MedicationProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Guardian-only. The backend rejects the call for a HW (no linked HW).
-  Future<void> createSchedule({
-    required String medicationName,
-    required String dose,
-    required List<String> times,
-    required String mealTiming,
-    String fallRiskLevel = 'none',
+  // Schedule creation is Guardian-only and lives in
+  // screen/guardian/guardian_medication_screen.dart: it needs an explicit
+  // heart_warrior_id (a Guardian may have several HWs), which this
+  // HW-side provider never has.
+
+  /// FR-21 dashboard card: today's slots with derived statuses. Scope follows
+  /// the backend: a Guardian passes the selected HW; a HW passes null/empty.
+  Future<TodayMedicationStatus> fetchToday(String? heartWarriorId) async {
+    final q = heartWarriorId == null || heartWarriorId.isEmpty
+        ? ''
+        : '?heart_warrior_id=$heartWarriorId';
+    return TodayMedicationStatus.fromJson(await _api.get('/medications/today$q'));
+  }
+
+  /// FR-12 clinical report grid. Scope follows the backend: a Guardian passes
+  /// the selected HW; a HW passes null/empty and reads its own report.
+  Future<AdherenceReport> fetchReport({
+    String? heartWarriorId,
+    String period = 'week',
   }) async {
-    await _api.post('/medications', {
-      'medication_name': medicationName,
-      'dose': dose,
-      'times': times,
-      'meal_timing': mealTiming,
-      'fall_risk_level': fallRiskLevel,
-    });
-    await fetchSchedules();
+    final q = StringBuffer('/medications/report?period=$period');
+    if (heartWarriorId != null && heartWarriorId.isNotEmpty) {
+      q.write('&heart_warrior_id=$heartWarriorId');
+    }
+    return AdherenceReport.fromJson(await _api.get(q.toString()));
   }
 
   /// Heart Warrior confirms a dose taken.
