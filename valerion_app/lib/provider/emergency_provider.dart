@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../model/emergency.dart';
@@ -9,7 +10,10 @@ import '../service/battery_service.dart';
 class EmergencyProvider extends ChangeNotifier {
   static const _kPendingSos = 'valerion.emergency.pending_sos';
 
-  final ApiService _api = ApiService();
+  // Injectable for tests (provider tests feed a MockClient); production uses
+  // the shared default instance.
+  final ApiService _api;
+  EmergencyProvider({ApiService? api}) : _api = api ?? ApiService();
   final BatteryService _batteryService = BatteryService();
 
   List<EmergencyAlert> _alerts = [];
@@ -43,6 +47,19 @@ class EmergencyProvider extends ChangeNotifier {
       // Battery unavailable (e.g. unsupported platform) — keep last known value.
     }
     return _batteryLevel;
+  }
+
+  /// 5e/S-4: a 128-bit random hex id, generated ONCE per logical alert and
+  /// reused across every retry and the offline queue. The backend's partial
+  /// unique index (heart_warrior_id, client_event_id) absorbs the retry, so
+  /// a timeout-then-retry cannot double-alert the Guardian. Random.secure +
+  /// a timestamp salt is enough for one opaque token — no new dependency.
+  String _newClientEventId() {
+    final r = Random.secure();
+    final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
+    final hex =
+        List.generate(16, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    return 'evt-$ts-$hex';
   }
 
   /// Starts periodic battery polling so the latest level is available for the
@@ -82,6 +99,12 @@ class EmergencyProvider extends ChangeNotifier {
 
     await refreshBatteryLevel();
 
+    // 5e/S-4: ONE id per logical alert — the same value rides every retry
+    // attempt and the offline-queue payload, so the backend's
+    // (heart_warrior_id, client_event_id) dedupe absorbs the retry instead of
+    // double-alerting the Guardian.
+    final clientEventId = _newClientEventId();
+
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         await _api.post('/emergency/sos', {
@@ -93,6 +116,7 @@ class EmergencyProvider extends ChangeNotifier {
           // fills the display name from the HW profile (emergency_service.go
           // TriggerSOS). The client-side field was dead code - setPatientName
           // had zero callers - and identity rests on the session JWT (item 7b).
+          'client_event_id': clientEventId,
           'source': source,
         });
         _loading = false;
@@ -109,6 +133,7 @@ class EmergencyProvider extends ChangeNotifier {
           'longitude': lng,
           'accuracy_meters': accuracy,
           'battery_level': _batteryLevel,
+          'client_event_id': clientEventId,
           'source': source,
           'queued_at': DateTime.now().toUtc().toIso8601String(),
         });
@@ -187,6 +212,10 @@ class EmergencyProvider extends ChangeNotifier {
             'longitude': payload['longitude'],
             'accuracy_meters': payload['accuracy_meters'],
             'battery_level': payload['battery_level'] ?? 0,
+            // 5e/S-4: forward the ORIGINAL id so a late flush cannot
+            // duplicate an alert whose first attempt actually landed.
+            // Legacy payloads without the key flush without dedupe.
+            'client_event_id': payload['client_event_id'] ?? '',
             // Legacy queued payloads may still carry patient_name; it is
             // deliberately not forwarded - identity is JWT-derived and the
             // display name comes from the HW profile server-side (item 7b).
@@ -235,6 +264,9 @@ class EmergencyProvider extends ChangeNotifier {
         'longitude': lng,
         'trigger_source': triggerSource,
         'symptoms': symptoms,
+        // 5e/S-4: one id per logical Yellow Alert (a UI-level retry is a new
+        // call and gets a new id — same contract as the SOS path).
+        'client_event_id': _newClientEventId(),
       });
     } catch (e) {
       _error = e.toString();
