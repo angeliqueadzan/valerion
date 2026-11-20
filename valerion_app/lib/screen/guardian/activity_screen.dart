@@ -75,6 +75,11 @@ class _ActivityScreenState extends State<ActivityScreen> {
         return Icons.warning;
       case 'fall_detected':
         return Icons.airline_seat_flat;
+      case 'fall_cancelled':
+        // Neutral icon on purpose (FR-05): the patient dismissed the
+        // detection and no SOS was sent. `undo` reads as "cancelled", not as
+        // "protected" and not as an error.
+        return Icons.undo;
       case 'yellow_alert':
         return Icons.warning_amber_rounded;
       case 'missed_dose':
@@ -89,6 +94,9 @@ class _ActivityScreenState extends State<ActivityScreen> {
   Color _colorFor(ActivityItem item) {
     if (item.isDanger) return ValerionTheme.coralRed;
     if (item.isWarning) return ValerionTheme.warningYellow;
+    // Neutral, not success: a cancelled fall is a safety event to review
+    // (FR-05), not a compliance win. Green would read as "all good".
+    if (item.type == 'fall_cancelled') return ValerionTheme.mutedText;
     return ValerionTheme.sageGreen;
   }
 
@@ -134,24 +142,33 @@ class _ActivityScreenState extends State<ActivityScreen> {
                     _load();
                   },
                   borderRadius: BorderRadius.circular(20),
-                  child: Ink(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? ValerionTheme.deepTeal
-                          : ValerionTheme.white,
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow:
-                          isSelected ? null : ValerionTheme.neumorphicShadow,
-                    ),
-                    child: Text(
-                      p['label']!,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color:
-                            isSelected ? Colors.white : ValerionTheme.darkText,
+                  // NFR-04: tap target must be >= 48 dp. Vertical padding
+                  // alone gave ~44 dp (14 sp label + 2 x 10), so the chip is
+                  // pinned to an explicit 48 dp box and the label is centred
+                  // inside it. The 14 sp font is untouched.
+                  child: SizedBox(
+                    height: 48,
+                    child: Ink(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? ValerionTheme.deepTeal
+                            : ValerionTheme.white,
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow:
+                            isSelected ? null : ValerionTheme.neumorphicShadow,
+                      ),
+                      child: Center(
+                        child: Text(
+                          p['label']!,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: isSelected
+                                ? Colors.white
+                                : ValerionTheme.darkText,
+                          ),
+                        ),
                       ),
                     ),
                   ),

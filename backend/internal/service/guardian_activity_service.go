@@ -12,11 +12,12 @@ import (
 )
 
 type GuardianActivityService struct {
-	pool *pgxpool.Pool
+	pool          *pgxpool.Pool
+	encryptionKey string
 }
 
-func NewGuardianActivityService(pool *pgxpool.Pool) *GuardianActivityService {
-	return &GuardianActivityService{pool: pool}
+func NewGuardianActivityService(pool *pgxpool.Pool, encryptionKey string) *GuardianActivityService {
+	return &GuardianActivityService{pool: pool, encryptionKey: encryptionKey}
 }
 
 // periodSince converts the API's period query param to the cutoff time for
@@ -39,7 +40,8 @@ func periodSince(period string) time.Time {
 }
 
 // GetActivityLog returns the full historical event log — SOS/Yellow Alerts,
-// medication adherence, and fall events — merged and sorted newest-first, for
+// confirmed falls, dismissed fall detections, and medication adherence
+// (including derived missed doses) — merged and sorted newest-first, for
 // one HW linked to the calling Guardian. heartWarriorID must be one of that
 // Guardian's own linked HWs (a Guardian may have up to
 // MaxHeartWarriorsPerGuardian of them) — ownership is checked before any
@@ -124,41 +126,66 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	}
 	yellowRows.Close()
 
-	// Medication adherence
-	medRows, err := s.pool.Query(ctx,
-		`SELECT ms.medication_name, mar.status, mar.recorded_at
-		 FROM medication_adherence_records mar
-		 JOIN medication_schedules ms ON ms.id = mar.medication_schedule_id
-		 WHERE ms.heart_warrior_id = $1 AND mar.recorded_at >= $2
-		 ORDER BY mar.recorded_at DESC`, hwID, since,
+	// Dismissed fall detections (FR-05, FR-22). Informational only: no SOS was
+	// sent and no FCM is raised for these. detected_at vs cancelled_at is
+	// deliberately not shown as two separate times — the Guardian only needs
+	// to know a detection happened and was dismissed by the patient.
+	cancelRows, err := s.pool.Query(ctx,
+		`SELECT cancelled_at
+		 FROM fall_cancellations
+		 WHERE heart_warrior_id = $1 AND cancelled_at >= $2
+		 ORDER BY cancelled_at DESC`, hwID, since,
 	)
 	if err != nil {
 		return nil, err
 	}
-	for medRows.Next() {
-		var medName, status string
+	for cancelRows.Next() {
 		var t model.ActivityItem
-		if err := medRows.Scan(&medName, &status, &t.Timestamp); err != nil {
-			medRows.Close()
+		if err := cancelRows.Scan(&t.Timestamp); err != nil {
+			cancelRows.Close()
 			return nil, err
 		}
-		switch status {
-		case "missed":
+		t.Type = "fall_cancelled"
+		t.Title = "Deteksi jatuh dibatalkan"
+		t.Detail = "Heart Warrior menekan \"SAYA BAIK-BAIK SAJA\" - tidak ada SOS dikirim"
+		items = append(items, t)
+	}
+	cancelRows.Close()
+
+	// Medication adherence (FR-11). Statuses are DERIVED at read time
+	// (decision D3): the table holds explicit confirmations only, and a dose
+	// with no confirmation becomes "terlewat" once its grace window passes.
+	// medication_name is decrypted inside loadAdherenceInputs (migration 014).
+	now := time.Now()
+	schedules, records, err := loadAdherenceInputs(ctx, s.pool, s.encryptionKey, hwID, since)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range DeriveDoseStatuses(since, now, now, schedules, records, missedGrace) {
+		var t model.ActivityItem
+		switch d.Status {
+		case AdherencePending:
+			continue // not an event yet — nothing happened and nothing was missed
+		case model.AdherenceMissed:
 			t.Type = "missed_dose"
-			t.Title = fmt.Sprintf("%s terlewat", medName)
+			t.Title = fmt.Sprintf("%s terlewat", d.MedicationName)
 			t.Detail = "Tidak dikonfirmasi"
-		case "late":
+			// The moment the dose actually became "missed", not the slot
+			// itself, so the timeline stays in real chronological order.
+			t.Timestamp = d.SlotAt.Add(missedGrace)
+		case model.AdherenceLate:
 			t.Type = "medication"
-			t.Title = fmt.Sprintf("%s diminum", medName)
+			t.Title = fmt.Sprintf("%s diminum", d.MedicationName)
 			t.Detail = "Terlambat"
+			t.Timestamp = d.RecordedAt
 		default:
 			t.Type = "medication"
-			t.Title = fmt.Sprintf("%s diminum", medName)
+			t.Title = fmt.Sprintf("%s diminum", d.MedicationName)
 			t.Detail = "Tepat waktu"
+			t.Timestamp = d.RecordedAt
 		}
 		items = append(items, t)
 	}
-	medRows.Close()
 
 	sort.Slice(items, func(i, j int) bool {
 		return items[i].Timestamp.After(items[j].Timestamp)
