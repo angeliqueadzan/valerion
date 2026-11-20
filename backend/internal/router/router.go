@@ -29,11 +29,14 @@ func Setup(
 	voiceHandler := handler.NewVoiceHandler(voiceService)
 	guardianActivityHandler := handler.NewGuardianActivityHandler(guardianActivityService)
 	guardianNotificationHandler := handler.NewGuardianNotificationHandler(guardianNotificationService)
-	savedLocationHandler := handler.NewSavedLocationHandler(savedLocationService)
+	savedLocationHandler := handler.NewSavedLocationHandler(savedLocationService, guardianNotificationService)
 
 	auth := r.Group("/api/v1/auth")
 	{
 		auth.POST("/register", authHandler.RegisterOrLogin)
+		// No JWT middleware by design: this replaces an already-expired
+		// session JWT, authenticated by a verified Firebase ID token (K-07).
+		auth.POST("/refresh", authHandler.Refresh)
 	}
 
 	// HW live location — deliberately OUTSIDE /api/v1: the native Android
@@ -68,30 +71,40 @@ func Setup(
 		protected.GET("/guardian/heart-warriors", middleware.RoleMiddleware("guardian"), pairingHandler.ListHeartWarriors)
 		protected.DELETE("/guardian/heart-warriors/:id", middleware.RoleMiddleware("guardian"), pairingHandler.UnlinkHeartWarrior)
 
-		// Medication (FR-06, FR-07, FR-08)
+		// Medication — FR-09 (schedule), FR-10 (reminder), FR-11 (adherence)
 		protected.POST("/medications", medicationHandler.CreateSchedule)
 		protected.GET("/medications", medicationHandler.GetSchedules)
+		protected.GET("/medications/today", medicationHandler.GetTodayStatus)
+		protected.PUT("/medications/:id", middleware.RoleMiddleware("guardian"), medicationHandler.UpdateSchedule)
+		protected.DELETE("/medications/:id", middleware.RoleMiddleware("guardian"), medicationHandler.DeleteSchedule)
 		protected.POST("/medications/:id/adherence", medicationHandler.RecordAdherence)
 		protected.GET("/medications/:id/adherence-instruction", medicationHandler.GetAdherenceInstruction)
 
-		// Clinical Report (FR-17)
+		// Clinical Report (FR-12)
 		protected.GET("/medications/report", medicationHandler.GetReport)
 
-		// Emergency (FR-04, FR-05, FR-20)
+		// Emergency — FR-06 (SOS/Red Alert), FR-07 (Yellow Alert)
 		protected.POST("/emergency/sos", emergencyHandler.TriggerSOS)
 		protected.POST("/emergency/yellow-alert", emergencyHandler.TriggerYellowAlert)
 		protected.GET("/emergency/alerts", emergencyHandler.GetAlerts)
 		protected.PUT("/emergency/alerts/:id/status", emergencyHandler.UpdateAlertStatus)
 
-		// Fall cancellations — dismissed-detection ground truth for Bab 4
-		// (HW role only; internal analysis data, not Guardian-facing).
+		// Fall cancellations - dismissed-detection ground truth for Bab 4 *and*
+		// FR-05/FR-22: surfaced in the Guardian activity timeline. Written by HW
+		// only; read via GET /guardian/activity-log (Guardian role, ownership-checked).
 		protected.POST("/emergency/fall-cancelled", middleware.RoleMiddleware("heart_warrior"), emergencyHandler.RecordFallCancellation)
 		protected.GET("/emergency/fall-cancelled", middleware.RoleMiddleware("heart_warrior"), emergencyHandler.GetFallCancellations)
 
-		// FCM (FR-14)
+		// Monitor service (FR-26): the HW's device reports that its FallGuard
+		// foreground service stopped without a logout. HW role only — a
+		// device reports for itself, identified by its JWT.
+		protected.POST("/emergency/monitoring-stopped", middleware.RoleMiddleware("heart_warrior"), emergencyHandler.ReportMonitoringStopped)
+
+		// FCM device token — delivery infrastructure for FR-06/FR-07 (NFR-02)
 		protected.POST("/emergency/fcm-token", emergencyHandler.RegisterFCMToken)
 
-		// Voice (FR-09, FR-10, FR-11)
+		// Voice — FR-13 (STT, client-side), FR-14 (classification), FR-15 (intent
+		// router), FR-16 (SOS fallback), FR-17 (command log)
 		protected.POST("/voice/process", voiceHandler.ProcessCommand)
 
 		// Guardian Aktivitas tab
@@ -105,6 +118,13 @@ func Setup(
 		// Guardian live-map GPS lookup — latest hw_locations row for one
 		// linked HW (404 "Lokasi belum tersedia" when never reported).
 		protected.GET("/guardian/heart-warrior-location", middleware.RoleMiddleware("guardian"), savedLocationHandler.GetHWLocation)
+
+		// Saved locations (L10: Home required, Office/Hospital optional,
+		// custom unlimited). Guardian-managed, per linked HW — every call
+		// carries heart_warrior_id and is ownership-checked in the service.
+		protected.GET("/guardian/saved-locations", middleware.RoleMiddleware("guardian"), savedLocationHandler.GetForGuardian)
+		protected.POST("/guardian/saved-locations", middleware.RoleMiddleware("guardian"), savedLocationHandler.Create)
+		protected.DELETE("/guardian/saved-locations/:id", middleware.RoleMiddleware("guardian"), savedLocationHandler.Delete)
 	}
 
 	return r

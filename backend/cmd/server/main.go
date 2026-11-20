@@ -56,10 +56,10 @@ func main() {
 	profileService := service.NewProfileService(pool, cfg.EncryptionKey)
 	pairingService := service.NewPairingService(pool, notificationService)
 	medicationService := service.NewMedicationService(pool, cfg.EncryptionKey)
-	emergencyService := service.NewEmergencyService(pool, notificationService)
-	guardianNotificationService := service.NewGuardianNotificationService(pool)
+	guardianNotificationService := service.NewGuardianNotificationService(pool, cfg.EncryptionKey)
+	emergencyService := service.NewEmergencyService(pool, notificationService, guardianNotificationService, cfg.TestSOSUserIDs)
 	voiceService := service.NewVoiceService(pool, llmService, notificationService, guardianNotificationService)
-	guardianActivityService := service.NewGuardianActivityService(pool)
+	guardianActivityService := service.NewGuardianActivityService(pool, cfg.EncryptionKey)
 	geocodingService := service.NewGeocodingService(cfg.GeocodingAPIKey)
 	savedLocationService := service.NewSavedLocationService(pool, geocodingService)
 
