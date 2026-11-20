@@ -17,12 +17,12 @@ func NewGuardianNotificationHandler(notificationService *service.GuardianNotific
 
 func (h *GuardianNotificationHandler) GetNotifications(c *gin.Context) {
 	userID, _ := c.Get("user_id")
-	notifications, err := h.notificationService.GetForGuardian(c.Request.Context(), userID.(string))
+	feed, err := h.notificationService.GetForGuardian(c.Request.Context(), userID.(string))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": notifications})
+	c.JSON(http.StatusOK, feed)
 }
 
 func (h *GuardianNotificationHandler) MarkRead(c *gin.Context) {

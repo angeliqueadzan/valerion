@@ -28,3 +28,60 @@ class GuardianNotification {
 
   bool get isUnread => readAt == null;
 }
+
+/// A dose slot whose grace window elapsed without confirmation. Derived on the
+/// server at read time (decision D3); it is not an event, cannot be marked
+/// read, and does not count toward the unread badge (FR-08).
+class DerivedMissedDose {
+  final String scheduleId;
+  final String heartWarriorId;
+  final String medicationName;
+  final DateTime slotAt;
+
+  DerivedMissedDose({
+    required this.scheduleId,
+    required this.heartWarriorId,
+    required this.medicationName,
+    required this.slotAt,
+  });
+
+  factory DerivedMissedDose.fromJson(Map<String, dynamic> json) {
+    return DerivedMissedDose(
+      scheduleId: json['schedule_id'] ?? '',
+      heartWarriorId: json['heart_warrior_id'] ?? '',
+      medicationName: json['medication_name'] ?? '',
+      slotAt: DateTime.tryParse(json['slot_at'] ?? '') ?? DateTime.now(),
+    );
+  }
+}
+
+/// The Guardian inbox response. [unreadCount] comes from the server and counts
+/// stored events only, so the badge can reach zero even when a dose was missed.
+class GuardianNotificationFeed {
+  final List<GuardianNotification> data;
+  final List<DerivedMissedDose> derived;
+  final int unreadCount;
+
+  GuardianNotificationFeed({
+    required this.data,
+    required this.derived,
+    required this.unreadCount,
+  });
+
+  factory GuardianNotificationFeed.fromJson(Map<String, dynamic> json) {
+    final data = (json['data'] as List? ?? [])
+        .map((e) =>
+            GuardianNotification.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    final derived = (json['derived'] as List? ?? [])
+        .map((e) =>
+            DerivedMissedDose.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    return GuardianNotificationFeed(
+      data: data,
+      derived: derived,
+      unreadCount: json['unread_count'] as int? ??
+          data.where((n) => n.isUnread).length,
+    );
+  }
+}

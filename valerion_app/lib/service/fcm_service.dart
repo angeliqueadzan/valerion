@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 
+import 'alert_notification_service.dart';
 import 'api_service.dart';
 
 /// Background message handler. Must be a top-level function (firebase_messaging
@@ -12,13 +15,33 @@ import 'api_service.dart';
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   debugPrint('[FCM] background message: ${message.messageId}');
+  logNfr02Received(message, 'background');
+}
+
+/// NFR-02 measurement marker (K-09): t1 = the moment this device's FCM
+/// handler receives a message. Parsed by tools/nfr02_latency.dart.
+///
+/// Only the message `type` and two timestamps are logged — never the title,
+/// body, patient name or coordinates. `sent_ms` is FCM's own send time and
+/// lets the analysis split "backend -> FCM" from "FCM -> device".
+///
+/// Caveat to state with any result: this is when the HANDLER runs, which is
+/// a proxy for "notification visible to the Guardian", not a measurement of
+/// the notification being drawn.
+void logNfr02Received(RemoteMessage message, String appState) {
+  debugPrint('[NFR02] t1_fcm_received '
+      'epoch_ms=${DateTime.now().millisecondsSinceEpoch} '
+      'type=${message.data['type'] ?? 'unknown'} '
+      'sent_ms=${message.sentTime?.millisecondsSinceEpoch ?? 0} '
+      'state=$appState');
 }
 
 /// Wires this device into FCM: permission, token registration (and
 /// re-registration on rotation), and a minimal foreground handler. Backend
 /// endpoint (POST /emergency/fcm-token) and dispatch (NotificationService)
 /// already existed before this — this class is the missing client half
-/// (docs/FCM_STATUS.md: "Aplikasi Flutter belum ada kode FCM sama sekali").
+/// (docs/FCM_STATUS.md diperbarui 2026-11-15: klien FCM ada di sini; dokumen
+/// lama menyatakan belum ada — lihat riwayat di dokumen tersebut).
 class FcmService {
   final ApiService _api;
   FcmService(this._api);
@@ -38,11 +61,11 @@ class FcmService {
     FirebaseMessaging.instance.onTokenRefresh.listen((_) => _registerToken());
 
     FirebaseMessaging.onMessage.listen((message) {
-      // Foreground banner is intentionally minimal for MVP — just log; a
-      // richer in-app banner/snackbar can be layered on by whichever screen
-      // owns the BuildContext at the time, which this service does not have.
-      debugPrint(
-          '[FCM] foreground message: ${message.notification?.title} / ${message.notification?.body}');
+      logNfr02Received(message, 'foreground');
+      // Android does NOT auto-display a foreground message; without this the
+      // Guardian staring at the app would see nothing (S-06). Dedup lives in
+      // the service, since FCM delivery is at-least-once.
+      unawaited(AlertNotificationService.showForMessage(message));
     });
   }
 

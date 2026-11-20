@@ -16,8 +16,8 @@ type SavedLocation struct {
 type CreateSavedLocationRequest struct {
 	Name      string  `json:"name" binding:"required"`
 	Category  string  `json:"category" binding:"required,oneof=home office hospital custom"`
-	Latitude  float64 `json:"latitude" binding:"required"`
-	Longitude float64 `json:"longitude" binding:"required"`
+	Latitude  float64 `json:"latitude" binding:"required,min=-90,max=90"`
+	Longitude float64 `json:"longitude" binding:"required,min=-180,max=180"`
 }
 
 // HWLocation is the latest position plus battery of one HW. BatteryLevel is

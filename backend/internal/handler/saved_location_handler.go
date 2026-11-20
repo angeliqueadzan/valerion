@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/angelique/valerion-backend/internal/model"
@@ -11,10 +12,14 @@ import (
 
 type SavedLocationHandler struct {
 	savedLocationService *service.SavedLocationService
+	guardianNotification *service.GuardianNotificationService
 }
 
-func NewSavedLocationHandler(savedLocationService *service.SavedLocationService) *SavedLocationHandler {
-	return &SavedLocationHandler{savedLocationService: savedLocationService}
+func NewSavedLocationHandler(savedLocationService *service.SavedLocationService, guardianNotification *service.GuardianNotificationService) *SavedLocationHandler {
+	return &SavedLocationHandler{
+		savedLocationService: savedLocationService,
+		guardianNotification: guardianNotification,
+	}
 }
 
 // GetForGuardian backs the Guardian's saved-locations list. heart_warrior_id
@@ -107,6 +112,17 @@ func (h *SavedLocationHandler) UpdateHWLocation(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+
+	// FR-08 low-battery category. hw_locations is the source of truth, so the
+	// server decides here instead of trusting a client-side counter. Failure
+	// is logged only: a low battery must never fail the location update.
+	if req.BatteryLevel != nil && *req.BatteryLevel <= 15 && h.guardianNotification != nil {
+		if err := h.guardianNotification.MaybeNotifyLowBattery(
+			c.Request.Context(), userID.(string), *req.BatteryLevel); err != nil {
+			log.Printf("[location] low-battery notification failed: %v", err)
+		}
+	}
+
 	c.JSON(http.StatusOK, loc)
 }
 
