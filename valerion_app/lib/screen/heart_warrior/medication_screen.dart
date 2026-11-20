@@ -70,7 +70,22 @@ class _MedicationScreenState extends State<MedicationScreen> {
   Future<void> _confirmDose(MedicationSchedule s) async {
     final provider = context.read<MedicationProvider>();
     final record = await provider.recordAdherence(s.id);
-    if (!mounted || record == null) return;
+    if (!mounted) return;
+    // S-8: a null record means the POST failed (ApiException caught inside
+    // the provider). Returning silently here lets the HW believe the dose
+    // was recorded when it was not — adherence data loss without feedback.
+    // Retrying is safe: the newest confirmation per slot wins on read
+    // (backend adherence_derive.go).
+    if (record == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Dosis TIDAK tercatat. Periksa koneksi, lalu tekan SUDAH DIMINUM lagi.'),
+          backgroundColor: ValerionTheme.coralRed,
+        ),
+      );
+      return;
+    }
 
     if (record.status == 'late') {
       final instr = await provider.adherenceInstruction(s.id);

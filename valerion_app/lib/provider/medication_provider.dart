@@ -11,7 +11,10 @@ import '../service/medication_reminder_service.dart';
 /// MedAlert state. Fully deterministic — no AI anywhere in this module
 /// (AGENTS.md <medalert>).
 class MedicationProvider extends ChangeNotifier {
-  final ApiService _api = ApiService();
+  // Injectable for tests (widget tests feed a MockClient); production uses
+  // the shared default instance.
+  final ApiService _api;
+  MedicationProvider({ApiService? api}) : _api = api ?? ApiService();
 
   List<MedicationSchedule> _schedules = [];
   bool _loading = false;
