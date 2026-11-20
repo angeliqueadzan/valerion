@@ -7,6 +7,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -64,6 +65,43 @@ func (s *EmergencyService) notifyInbox(ctx context.Context, hwID, notifType, tit
 	}
 	if err := s.guardianNotification.Create(ctx, hwID, notifType, title, detail); err != nil {
 		log.Printf("[emergency] inbox insert failed (%s): %v", notifType, err)
+	}
+}
+
+// duplicateAlertForPatient returns the same-patient alert row that already
+// carries clientEventID, plus whether its notified_at is set. Scoped by
+// heart_warrior_id per the approved 5e design: one patient's id can never
+// read — or swallow — another patient's alert. (nil, false, nil) when no row
+// exists yet.
+func (s *EmergencyService) duplicateAlertForPatient(ctx context.Context, hwProfileID, clientEventID string) (*model.EmergencyAlert, bool, error) {
+	var a model.EmergencyAlert
+	var notifiedAt *time.Time
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, heart_warrior_id, alert_type, alert_level, latitude, longitude, status,
+		       COALESCE(symptom_reported, ''), COALESCE(battery_level, 0), created_at, notified_at
+		FROM emergency_alerts
+		WHERE heart_warrior_id = $1 AND client_event_id = $2`,
+		hwProfileID, clientEventID,
+	).Scan(&a.ID, &a.HeartWarriorID, &a.AlertType, &a.AlertLevel, &a.Latitude, &a.Longitude,
+		&a.Status, &a.SymptomReported, &a.BatteryLevel, &a.CreatedAt, &notifiedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("load duplicate alert: %w", err)
+	}
+	return &a, notifiedAt != nil, nil
+}
+
+// markAlertNotified stamps notified_at after the dispatch phase (FCM + inbox)
+// completes — best-effort per the approved 5e design: a failure here must
+// never fail the alert request. The rescue rule turns a missing stamp into a
+// re-dispatch on the next duplicate, which is the safe direction.
+func (s *EmergencyService) markAlertNotified(ctx context.Context, category, alertID string) {
+	if _, err := s.pool.Exec(ctx,
+		`UPDATE emergency_alerts SET notified_at = NOW() WHERE id = $1 AND notified_at IS NULL`,
+		alertID); err != nil {
+		log.Printf("[emergency] notified_at update failed (%s): %v", category, err)
 	}
 }
 
@@ -161,16 +199,57 @@ func (s *EmergencyService) TriggerSOS(ctx context.Context, hwUserID string, req 
 		}, nil
 	}
 
-	alert, err := scanEmergencyAlert(s.pool.QueryRow(ctx, `
-		INSERT INTO emergency_alerts (heart_warrior_id, alert_type, alert_level, latitude, longitude, status, battery_level)
-		VALUES ($1, $2, 'red', $3, $4, 'active', $5)
-		RETURNING `+emergencyAlertColumns,
-		hw.ProfileID, alertType, req.Latitude, req.Longitude, req.BatteryLevel))
-	if err != nil {
-		return nil, fmt.Errorf("insert sos alert: %w", err)
-	}
+	// S-4/5e: id-scoped dedupe. The client generates client_event_id once per
+	// logical alert and reuses it across retries; the partial unique index
+	// (heart_warrior_id, client_event_id) absorbs the conflicting insert, and
+	// the rescue rule below decides whether the Guardian is notified again.
+	clientEventID := strings.TrimSpace(req.ClientEventID)
 
-	if alertType == model.AlertTypeFallDetected {
+	var alert *model.EmergencyAlert
+	var duplicate bool
+	var duplicateNotified bool
+	if clientEventID != "" {
+		a, err := scanEmergencyAlert(s.pool.QueryRow(ctx, `
+			INSERT INTO emergency_alerts (heart_warrior_id, alert_type, alert_level, latitude, longitude, status, battery_level, client_event_id)
+			VALUES ($1, $2, 'red', $3, $4, 'active', $5, NULLIF($6, ''))
+			ON CONFLICT (heart_warrior_id, client_event_id) WHERE client_event_id IS NOT NULL DO NOTHING
+			RETURNING `+emergencyAlertColumns,
+			hw.ProfileID, alertType, req.Latitude, req.Longitude, req.BatteryLevel, clientEventID))
+		switch {
+		case err == nil:
+			alert = a
+		case errors.Is(err, pgx.ErrNoRows):
+			// Lost the insert: the first attempt of THIS logical alert already
+			// has a row. Only ever read back the SAME patient's row.
+			existing, notified, derr := s.duplicateAlertForPatient(ctx, hw.ProfileID, clientEventID)
+			if derr != nil {
+				return nil, derr
+			}
+			if existing == nil {
+				// Unreachable with migration 019 applied (a conflict implies
+				// the row exists). Fail loudly on a pre-019 DB rather than
+				// silently dropping the alert.
+				return nil, fmt.Errorf("sos dedupe: conflict without existing row — is migration 019 applied?")
+			}
+			alert, duplicate, duplicateNotified = existing, true, notified
+		default:
+			return nil, fmt.Errorf("insert sos alert: %w", err)
+		}
+	} else {
+		a, err := scanEmergencyAlert(s.pool.QueryRow(ctx, `
+			INSERT INTO emergency_alerts (heart_warrior_id, alert_type, alert_level, latitude, longitude, status, battery_level)
+			VALUES ($1, $2, 'red', $3, $4, 'active', $5)
+			RETURNING `+emergencyAlertColumns,
+			hw.ProfileID, alertType, req.Latitude, req.Longitude, req.BatteryLevel))
+		if err != nil {
+			return nil, fmt.Errorf("insert sos alert: %w", err)
+		}
+		alert = a
+	}
+	alert.Duplicate = duplicate
+
+	// A duplicate must not double-write the fall-event log either.
+	if !duplicate && alertType == model.AlertTypeFallDetected {
 		if _, err := s.pool.Exec(ctx,
 			`INSERT INTO fall_events (heart_warrior_id, latitude, longitude, battery_level) VALUES ($1, $2, $3, $4)`,
 			hw.ProfileID, req.Latitude, req.Longitude, req.BatteryLevel,
@@ -185,19 +264,38 @@ func (s *EmergencyService) TriggerSOS(ctx context.Context, hwUserID string, req 
 		name = hw.FullName
 	}
 	if hw.GuardianID != nil {
-		notifyGuardiansBestEffort(ctx, s.notification, []string{*hw.GuardianID}, hw.ProfileID,
-			"SOS Darurat", name+" membutuhkan bantuan segera.",
-			map[string]string{
-				"type":          "sos",
-				"alert_id":      alert.ID,
-				"latitude":      formatCoord(req.Latitude),
-				"longitude":     formatCoord(req.Longitude),
-				"patient_name":  name,
-				"battery_level": strconv.Itoa(req.BatteryLevel),
-			}, "high", "sos")
-		s.notifyInbox(ctx, hw.ProfileID, model.NotificationSOS,
-			"SOS Darurat", name+" membutuhkan bantuan segera.")
+		switch {
+		case duplicate && duplicateNotified:
+			// 5e: the first attempt's dispatch completed (notified_at set) —
+			// the retry is fully absorbed. Separate log category per the
+			// approved design.
+			log.Printf("[emergency] duplicate sos suppressed (sos_duplicate_notified): dispatch already completed, alert_id=%s", alert.ID)
+		default:
+			if duplicate && !duplicateNotified {
+				// 5e rescue rule: notified_at NULL means the first delivery
+				// never completed (crash between insert and stamp) — dispatch
+				// AGAIN. Safety bias: a duplicate notification is better
+				// than an SOS that never reached the Guardian.
+				log.Printf("[emergency] duplicate sos re-dispatched (sos_duplicate_unnotified): first dispatch never completed, alert_id=%s", alert.ID)
+			}
+			notifyGuardiansBestEffort(ctx, s.notification, []string{*hw.GuardianID}, hw.ProfileID,
+				"SOS Darurat", name+" membutuhkan bantuan segera.",
+				map[string]string{
+					"type":          "sos",
+					"alert_id":      alert.ID,
+					"latitude":      formatCoord(req.Latitude),
+					"longitude":     formatCoord(req.Longitude),
+					"patient_name":  name,
+					"battery_level": strconv.Itoa(req.BatteryLevel),
+				}, "high", "sos")
+			s.notifyInbox(ctx, hw.ProfileID, model.NotificationSOS,
+				"SOS Darurat", name+" membutuhkan bantuan segera.")
+		}
 	}
+	// Dispatch phase done — stamp notified_at (best-effort; see
+	// markAlertNotified). Set even when GuardianID is nil: nothing could be
+	// dispatched for this row, now or later.
+	s.markAlertNotified(ctx, "sos", alert.ID)
 
 	return alert, nil
 }
@@ -215,39 +313,84 @@ func (s *EmergencyService) TriggerYellowAlert(ctx context.Context, hwUserID stri
 		triggerSource = "voice"
 	}
 
-	alert, err := scanEmergencyAlert(s.pool.QueryRow(ctx, `
-		INSERT INTO emergency_alerts (heart_warrior_id, alert_type, alert_level, latitude, longitude, status, symptom_reported)
-		VALUES ($1, 'yellow_alert', 'yellow', $2, $3, 'active', $4)
-		RETURNING `+emergencyAlertColumns,
-		hw.ProfileID, req.Latitude, req.Longitude, nullIfEmpty(req.Symptoms)))
-	if err != nil {
-		return nil, fmt.Errorf("insert yellow alert: %w", err)
-	}
+	// S-4/5e: same id-scoped dedupe as TriggerSOS — the Yellow Alert client
+	// also reuses one client_event_id across retries.
+	clientEventID := strings.TrimSpace(req.ClientEventID)
 
-	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO yellow_alert_logs (heart_warrior_id, symptoms, trigger_source, latitude, longitude)
-		 VALUES ($1, $2, $3, $4, $5)`,
-		hw.ProfileID, nullIfEmpty(req.Symptoms), triggerSource, req.Latitude, req.Longitude,
-	); err != nil {
-		log.Printf("[emergency] yellow_alert_logs insert failed: %v", err)
+	var alert *model.EmergencyAlert
+	var duplicate bool
+	var duplicateNotified bool
+	if clientEventID != "" {
+		a, err := scanEmergencyAlert(s.pool.QueryRow(ctx, `
+			INSERT INTO emergency_alerts (heart_warrior_id, alert_type, alert_level, latitude, longitude, status, symptom_reported, client_event_id)
+			VALUES ($1, 'yellow_alert', 'yellow', $2, $3, 'active', $4, NULLIF($5, ''))
+			ON CONFLICT (heart_warrior_id, client_event_id) WHERE client_event_id IS NOT NULL DO NOTHING
+			RETURNING `+emergencyAlertColumns,
+			hw.ProfileID, req.Latitude, req.Longitude, nullIfEmpty(req.Symptoms), clientEventID))
+		switch {
+		case err == nil:
+			alert = a
+		case errors.Is(err, pgx.ErrNoRows):
+			existing, notified, derr := s.duplicateAlertForPatient(ctx, hw.ProfileID, clientEventID)
+			if derr != nil {
+				return nil, derr
+			}
+			if existing == nil {
+				return nil, fmt.Errorf("yellow dedupe: conflict without existing row — is migration 019 applied?")
+			}
+			alert, duplicate, duplicateNotified = existing, true, notified
+		default:
+			return nil, fmt.Errorf("insert yellow alert: %w", err)
+		}
+	} else {
+		a, err := scanEmergencyAlert(s.pool.QueryRow(ctx, `
+			INSERT INTO emergency_alerts (heart_warrior_id, alert_type, alert_level, latitude, longitude, status, symptom_reported)
+			VALUES ($1, 'yellow_alert', 'yellow', $2, $3, 'active', $4)
+			RETURNING `+emergencyAlertColumns,
+			hw.ProfileID, req.Latitude, req.Longitude, nullIfEmpty(req.Symptoms)))
+		if err != nil {
+			return nil, fmt.Errorf("insert yellow alert: %w", err)
+		}
+		alert = a
+	}
+	alert.Duplicate = duplicate
+
+	// A duplicate must not double-write the voice/log trail either.
+	if !duplicate {
+		if _, err := s.pool.Exec(ctx,
+			`INSERT INTO yellow_alert_logs (heart_warrior_id, symptoms, trigger_source, latitude, longitude)
+			 VALUES ($1, $2, $3, $4, $5)`,
+			hw.ProfileID, nullIfEmpty(req.Symptoms), triggerSource, req.Latitude, req.Longitude,
+		); err != nil {
+			log.Printf("[emergency] yellow_alert_logs insert failed: %v", err)
+		}
 	}
 
 	if hw.GuardianID != nil {
-		notifyGuardiansBestEffort(ctx, s.notification, []string{*hw.GuardianID}, hw.ProfileID,
-			"Yellow Alert", hw.FullName+" melaporkan gejala pra-sinkop.",
-			map[string]string{
-				"type":       "yellow_alert",
-				"alert_id":   alert.ID,
-				"transcript": req.Symptoms,
-				"latitude":   formatCoord(req.Latitude),
-				"longitude":  formatCoord(req.Longitude),
-			}, "silent", "yellow_alert")
-		detail := "Heart Warrior melaporkan gejala pra-sinkop."
-		if req.Symptoms != "" {
-			detail = truncateRunes(req.Symptoms, 200)
+		switch {
+		case duplicate && duplicateNotified:
+			log.Printf("[emergency] duplicate yellow suppressed (yellow_duplicate_notified): dispatch already completed, alert_id=%s", alert.ID)
+		default:
+			if duplicate && !duplicateNotified {
+				log.Printf("[emergency] duplicate yellow re-dispatched (yellow_duplicate_unnotified): first dispatch never completed, alert_id=%s", alert.ID)
+			}
+			notifyGuardiansBestEffort(ctx, s.notification, []string{*hw.GuardianID}, hw.ProfileID,
+				"Yellow Alert", hw.FullName+" melaporkan gejala pra-sinkop.",
+				map[string]string{
+					"type":       "yellow_alert",
+					"alert_id":   alert.ID,
+					"transcript": req.Symptoms,
+					"latitude":   formatCoord(req.Latitude),
+					"longitude":  formatCoord(req.Longitude),
+				}, "silent", "yellow_alert")
+			detail := "Heart Warrior melaporkan gejala pra-sinkop."
+			if req.Symptoms != "" {
+				detail = truncateRunes(req.Symptoms, 200)
+			}
+			s.notifyInbox(ctx, hw.ProfileID, model.NotificationYellowAlert, "Yellow Alert", detail)
 		}
-		s.notifyInbox(ctx, hw.ProfileID, model.NotificationYellowAlert, "Yellow Alert", detail)
 	}
+	s.markAlertNotified(ctx, "yellow_alert", alert.ID)
 
 	return alert, nil
 }

@@ -34,6 +34,13 @@ type EmergencyAlert struct {
 	SymptomReported string    `json:"symptom_reported,omitempty"`
 	BatteryLevel    int       `json:"battery_level,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
+	// Duplicate marks a response that resolved to an existing row for the
+	// same (heart_warrior_id, client_event_id) — the client's retry was
+	// absorbed. Whether the Guardian was notified again depends on the
+	// row's notified_at: NULL means the first delivery never completed and
+	// the duplicate RE-dispatched (safety bias); set means the duplicate is
+	// fully suppressed. Set only on the POST response, never in the feed.
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 // SOSRequest is the Red Alert payload. The client sends its own battery/name so
@@ -62,6 +69,14 @@ type SOSRequest struct {
 	// default — an open test path would silently disable the safety alert.
 	IsTest     bool   `json:"is_test"`
 	TrialLabel string `json:"trial_label"`
+
+	// ClientEventID is generated ONCE per logical alert and reused across
+	// every retry (timeout retry, refresh retry, offline-queue flush). It is
+	// the S-4 dedupe key: (heart_warrior_id, client_event_id) has a partial
+	// unique index, so a retry after a network timeout cannot create a second
+	// alert or double-push the Guardian. Empty = legacy client, no dedupe.
+	// Capped at 128 chars by binding; longer is a client bug that fails loudly.
+	ClientEventID string `json:"client_event_id" binding:"omitempty,max=128"`
 }
 
 // YellowAlertRequest is the preventive-tier payload (AGENTS.md <yellow-alert>).
@@ -78,6 +93,9 @@ type YellowAlertRequest struct {
 	Longitude     *float64 `json:"longitude" binding:"omitempty,min=-180,max=180"`
 	TriggerSource string   `json:"trigger_source" binding:"omitempty,oneof=button voice"`
 	Symptoms      string   `json:"symptoms"`
+
+	// ClientEventID — same dedupe contract as SOSRequest.ClientEventID.
+	ClientEventID string `json:"client_event_id" binding:"omitempty,max=128"`
 }
 
 type UpdateAlertStatusRequest struct {
