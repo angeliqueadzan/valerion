@@ -2,11 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 )
@@ -30,12 +31,29 @@ func TestLLMDeterminismLock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	res, err := svc.ClassifyIntent(ctx, "tolong saya jatuh", nil)
+	res, err := svc.ClassifyIntent(ctx, "tolong saya jatuh")
 	if err != nil {
 		t.Fatalf("ClassifyIntent: %v", err)
 	}
 	if res.Intent != "DARURAT" {
 		t.Fatalf("intent = %q, want DARURAT", res.Intent)
+	}
+
+	// The system message on the wire must be the pinned prompt, byte for
+	// byte: production and the Bab 4 harness share this one code path, so
+	// anything appended here (e.g. per-patient context) would make the
+	// reported metrics describe a different system than the deployed one.
+	msgs, _ := got["messages"].([]interface{})
+	if len(msgs) != 2 {
+		t.Fatalf("messages has %d entries, want 2 (system, user)", len(msgs))
+	}
+	sys, _ := msgs[0].(map[string]interface{})
+	if sys["role"] != "system" || sys["content"] != openRouterSystemPrompt {
+		t.Fatal("system message differs from the pinned openRouterSystemPrompt")
+	}
+	usr, _ := msgs[1].(map[string]interface{})
+	if usr["role"] != "user" || usr["content"] != "tolong saya jatuh" {
+		t.Fatalf("user message = %v, want the raw transcript", usr)
 	}
 
 	if got["temperature"] != float64(0) {
@@ -65,40 +83,21 @@ func TestLLMDeterminismLock(t *testing.T) {
 	}
 }
 
-// TestBuildSystemPrompt pins the patient-context injection: nil context
-// reproduces the static prompt byte-for-byte; set fields appear verbatim;
-// absent fields leave no half-written lines.
-func TestBuildSystemPrompt(t *testing.T) {
-	if got := buildSystemPrompt(openRouterSystemPrompt, nil); got != openRouterSystemPrompt {
-		t.Fatal("nil context must reproduce the base prompt exactly")
+// TestPromptVersionPinnedHash pins the exact bytes of the v1 prompt — the
+// text that produced the 2026-10-29 eval runs (96.00% / 97.00% ICA). Any
+// edit to openRouterSystemPrompt changes its SHA-256 and fails here;
+// that is deliberate (AGENTS.md §3.3 item 2): a prompt change is an
+// experimental-variable change. In the same change as the edit, bump
+// PromptVersion in vale_voice_prompt.go and update the pinned hash below,
+// and record the change in reports-history/.
+func TestPromptVersionPinnedHash(t *testing.T) {
+	const v1PromptSHA256 = "ae9df79efb99cb2041f2fa1d7e70e19124da99d1e6c61e820999e6a883268fe1"
+	if PromptVersion == "" {
+		t.Fatal("PromptVersion must not be empty")
 	}
-
-	age := 68
-	diag := "Gagal Jantung"
-	got := buildSystemPrompt(openRouterSystemPrompt, &PatientContext{Age: &age, Diagnosis: &diag})
-	if !strings.Contains(got, "usia: 68 tahun") {
-		t.Fatalf("missing age line in %q", got)
-	}
-	if !strings.Contains(got, "Diagnosis utama: Gagal Jantung.") {
-		t.Fatalf("missing diagnosis line in %q", got)
-	}
-	if !strings.HasPrefix(got, openRouterSystemPrompt) {
-		t.Fatal("base prompt must stay verbatim as prefix")
-	}
-
-	onlyAge := buildSystemPrompt(openRouterSystemPrompt, &PatientContext{Age: &age})
-	if strings.Contains(onlyAge, "Diagnosis utama") {
-		t.Fatalf("no diagnosis line expected in %q", onlyAge)
-	}
-
-	empty := buildSystemPrompt(openRouterSystemPrompt, &PatientContext{})
-	if empty != openRouterSystemPrompt {
-		t.Fatal("empty context must reproduce the base prompt exactly")
-	}
-
-	blankDiag := ""
-	blank := buildSystemPrompt(openRouterSystemPrompt, &PatientContext{Diagnosis: &blankDiag})
-	if blank != openRouterSystemPrompt {
-		t.Fatal("blank diagnosis must reproduce the base prompt exactly")
+	sum := sha256.Sum256([]byte(openRouterSystemPrompt))
+	got := hex.EncodeToString(sum[:])
+	if got != v1PromptSHA256 {
+		t.Fatalf("prompt text differs from the pinned %s version (sha256 %s). If the change is intended: bump PromptVersion in vale_voice_prompt.go, update v1PromptSHA256, and record the change in reports-history/. If not: revert the prompt text.", PromptVersion, got)
 	}
 }

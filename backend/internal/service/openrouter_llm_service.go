@@ -3,6 +3,8 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +16,9 @@ import (
 
 type IntentResult struct {
 	Intent string `json:"intent"`
+	// RawResponse is the model's completion text exactly as returned, kept
+	// for analysis. Not part of the model's JSON, hence `json:"-"`.
+	RawResponse string `json:"-"`
 }
 
 // Locked classifier parameters for the Bab 4 experiments: the eval
@@ -37,60 +42,14 @@ type OpenRouterLLMService struct {
 	httpClient *http.Client
 }
 
-const openRouterSystemPrompt = `Anda adalah classifier suara Vale untuk aplikasi Valerion untuk lansia penderita penyakit jantung.
+// openRouterSystemPrompt and PromptVersion live in vale_voice_prompt.go —
+// the prompt is a versioned experimental artifact and gets its own file.
 
-Tugas Anda: Klasifikasikan input suara pengguna ke dalam salah satu dari LIMA kelas berikut:
-
-GEJALA — Pengguna melaporkan ketidaknyamanan fisik secara tenang — pusing ringan, mual, lemas, tidak enak badan — di mana pengguna masih jelas dalam kendali penuh dan berbicara dengan tenang. Gunakan kelas ini HANYA ketika nada ucapan dan kata-kata yang digunakan menunjukkan pelaporan kondisi, bukan seruan minta tolong.
-
-DARURAT — Pengguna dalam kondisi darurat fisik — sudah jatuh, nyeri dada hebat, tidak bisa bergerak, kehilangan kesadaran, kondisi mengancam jiwa SEKARANG, atau menggunakan kata-kata seruan minta tolong seperti "tolong", "tulung", "help". Termasuk ekspresi dalam Bahasa Sunda ("teu damang", "sirahku mumet") atau Jawa ("mosok saya nggih", "mboten sae") saat digunakan sebagai seruan darurat. Saat ragu antara GEJALA dan DARURAT, SELALU pilih DARURAT. Biaya false negative pada DARURAT jauh lebih besar dari false positive.
-
-OBAT — pengguna melaporkan minum obat, menanyakan jadwal obat, atau menanyakan tentang obat yang harus diminum.
-
-BANTUAN — pengguna meminta bantuan untuk menelepon keluarga, Guardian, atau bantuan umum selain darurat.
-
-TIDAK_DIKENAL — input tidak cocok dengan kelas di atas sama sekali.
-
-Pengguna mungkin menggunakan campuran Bahasa Indonesia, Sunda, dan Jawa. Toleransi code-mixing tersebut.
-
-Return HANYA JSON murni tanpa markdown wrapper, tanpa teks lain apapun.
-Format: {"intent": "DARURAT"}`
-
-// PatientContext carries the HW profile fields the classifier may use as
-// background: age + primary diagnosis only — no name (privacy minimal).
-// Nil-able throughout: a nil context, or nil/empty fields, yields the
-// static base prompt byte-for-byte, so callers without profile data
-// behave exactly as before.
-type PatientContext struct {
-	Age       *int
-	Diagnosis *string
-}
-
-// buildSystemPrompt appends the patient context block to the locked base
-// prompt. The base text above is never modified — only the suffix is new.
-func buildSystemPrompt(base string, pc *PatientContext) string {
-	if pc == nil {
-		return base
-	}
-	var b strings.Builder
-	b.WriteString(base)
-	wrote := false
-	if pc.Age != nil {
-		fmt.Fprintf(&b, "\n\nKonteks pasien — usia: %d tahun.", *pc.Age)
-		wrote = true
-	}
-	if pc.Diagnosis != nil && *pc.Diagnosis != "" {
-		if !wrote {
-			b.WriteString("\n\nKonteks pasien.")
-		}
-		fmt.Fprintf(&b, " Diagnosis utama: %s.", *pc.Diagnosis)
-		wrote = true
-	}
-	if wrote {
-		b.WriteString(" Gunakan konteks ini hanya sebagai latar; bila ragu antara GEJALA dan DARURAT, tetap pilih DARURAT.")
-	}
-	return b.String()
-}
+// The system prompt is sent verbatim, with nothing appended per patient
+// (decision 2026-11-12). Production must run the exact prompt the Bab 4
+// harness evaluates, otherwise the reported metrics describe a different
+// system; and no patient health data (age, diagnosis) leaves the backend
+// for the third-party LLM. TestLLMDeterminismLock asserts this.
 
 func NewOpenRouterLLMService(apiKey, baseURL, model string) *OpenRouterLLMService {
 	if baseURL == "" {
@@ -150,7 +109,7 @@ type openRouterResponse struct {
 	} `json:"error"`
 }
 
-func (s *OpenRouterLLMService) ClassifyIntent(ctx context.Context, userText string, pc *PatientContext) (*IntentResult, error) {
+func (s *OpenRouterLLMService) ClassifyIntent(ctx context.Context, userText string) (*IntentResult, error) {
 	if s.apiKey == "" {
 		return nil, fmt.Errorf("OpenRouter API key not configured")
 	}
@@ -158,7 +117,7 @@ func (s *OpenRouterLLMService) ClassifyIntent(ctx context.Context, userText stri
 	reqBody := openRouterRequest{
 		Model: s.model,
 		Messages: []openRouterMessage{
-			{Role: "system", Content: buildSystemPrompt(openRouterSystemPrompt, pc)},
+			{Role: "system", Content: openRouterSystemPrompt},
 			{Role: "user", Content: userText},
 		},
 		Temperature: llmTemperature,
@@ -196,44 +155,102 @@ func (s *OpenRouterLLMService) ClassifyIntent(ctx context.Context, userText stri
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+s.apiKey)
 
+	// From here on every failure is a *ClassificationError with exactly one
+	// class — timeout, network, non-200, malformed, out-of-enum — so each is
+	// a distinct, countable outcome (AGENTS.md §3.3 item 5).
 	resp, err := s.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("openrouter request failed: %w", err)
+		return nil, s.fail(classifyTransportError(err))
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("read openrouter response: %w", err)
+		return nil, s.fail(classifyTransportError(err))
+	}
+
+	// Status first: an error page is usually not JSON, and must be counted
+	// as "non-200", not as "malformed".
+	if resp.StatusCode != http.StatusOK {
+		return nil, s.fail(&ClassificationError{
+			Class:       LLMFailureHTTPStatus,
+			HTTPStatus:  resp.StatusCode,
+			RawResponse: truncateRaw(body),
+		})
 	}
 
 	var parsed openRouterResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse openrouter response: %w", err)
+		return nil, s.fail(&ClassificationError{
+			Class: LLMFailureMalformed, RawResponse: truncateRaw(body), Detail: "response body is not JSON",
+		})
 	}
-
-	if resp.StatusCode != http.StatusOK {
-		msg := string(body)
-		if parsed.Error != nil {
-			msg = parsed.Error.Message
-		}
-		return nil, fmt.Errorf("openrouter returned status %d: %s", resp.StatusCode, msg)
-	}
-
 	if len(parsed.Choices) == 0 {
-		return nil, fmt.Errorf("empty openrouter response")
+		return nil, s.fail(&ClassificationError{
+			Class: LLMFailureMalformed, RawResponse: truncateRaw(body), Detail: "no choices",
+		})
 	}
 
 	text := strings.TrimSpace(parsed.Choices[0].Message.Content)
 	if text == "" {
-		return nil, fmt.Errorf("empty openrouter completion text")
+		return nil, s.fail(&ClassificationError{
+			Class: LLMFailureMalformed, RawResponse: truncateRaw(body), Detail: "empty completion",
+		})
 	}
 
 	var result IntentResult
 	if err := json.Unmarshal([]byte(text), &result); err != nil {
-		return nil, fmt.Errorf("parse intent JSON: %w", err)
+		return nil, s.fail(&ClassificationError{
+			Class: LLMFailureMalformed, RawResponse: truncateRaw([]byte(text)), Detail: "completion is not JSON",
+		})
 	}
 
-	log.Printf("[Vale Voice] OpenRouter model=%s raw response: %s", s.model, text)
+	// Strict parse: anything outside the five labels (including a missing
+	// intent) is a classification FAILURE, never coerced to a label.
+	if !validIntents[result.Intent] {
+		return nil, s.fail(&ClassificationError{
+			Class: LLMFailureOutOfEnum, RawResponse: truncateRaw([]byte(text)),
+		})
+	}
+	result.RawResponse = text
+
+	// Prompt version is logged with every classification (AGENTS.md §3.3
+	// item 2) so any stored raw response is attributable to a prompt
+	// version without guesswork.
+	log.Printf("[Vale Voice] OpenRouter model=%s prompt_version=%s raw response: %s", s.model, PromptVersion, text)
 	return &result, nil
+}
+
+// fail logs one classification failure by class and returns it. The raw
+// response is deliberately NOT logged — an unexpected answer could echo the
+// user's transcript; only its length is. Callers that need the text (the
+// eval harness) read ClassificationError.RawResponse.
+func (s *OpenRouterLLMService) fail(e *ClassificationError) error {
+	log.Printf("[Vale Voice] classification failure class=%s status=%d model=%s prompt_version=%s raw_len=%d",
+		e.Class, e.HTTPStatus, s.model, PromptVersion, len(e.RawResponse))
+	return e
+}
+
+// ClassifierParams is everything about the classifier that affects a result,
+// read from the values actually sent on the wire. The eval harness writes it
+// into each run's metadata (AGENTS.md §6) instead of retyping constants.
+type ClassifierParams struct {
+	ModelID          string
+	Temperature      float64
+	MaxTokens        int
+	ReasoningEnabled bool
+	PromptVersion    string
+	PromptSHA256     string
+}
+
+func (s *OpenRouterLLMService) Params() ClassifierParams {
+	sum := sha256.Sum256([]byte(openRouterSystemPrompt))
+	return ClassifierParams{
+		ModelID:          s.model,
+		Temperature:      llmTemperature,
+		MaxTokens:        llmMaxTokens,
+		ReasoningEnabled: false, // matches openRouterReasoning{Enabled: false} above
+		PromptVersion:    PromptVersion,
+		PromptSHA256:     hex.EncodeToString(sum[:]),
+	}
 }

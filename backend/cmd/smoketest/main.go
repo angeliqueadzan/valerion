@@ -13,7 +13,7 @@ func main() {
 	godotenv.Load()
 	key := os.Getenv("OPENROUTER_API_KEY")
 	svc := service.NewOpenRouterLLMService(key, "", "")
-	result, err := svc.ClassifyIntent(context.Background(), "tolong saya jatuh di kamar mandi", nil)
+	result, err := svc.ClassifyIntent(context.Background(), "tolong saya jatuh di kamar mandi")
 	if err != nil {
 		fmt.Println("ERROR:", err)
 		os.Exit(1)

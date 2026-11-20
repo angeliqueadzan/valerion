@@ -2,10 +2,10 @@ package service
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -70,18 +70,33 @@ var intentRouterTable = map[string]routerOutput{
 func (s *VoiceService) ProcessCommand(ctx context.Context, hwUserID, transcript string, consecutiveUnknown int) (*model.VoiceCommandResponse, error) {
 	log.Printf("[Vale Voice] STT transcript received: %d chars", len(transcript))
 
-	result, err := s.llm.ClassifyIntent(ctx, transcript, s.patientContext(ctx, hwUserID))
+	// NFR-01: the LLM hop is measured separately from the handler total, so a
+	// slow response can be attributed instead of guessed. No transcript in
+	// this line (AGENTS.md §5).
+	llmStart := time.Now()
+	result, err := s.llm.ClassifyIntent(ctx, transcript)
+	llmMS := time.Since(llmStart).Milliseconds()
 	if err != nil {
-		log.Printf("[Vale Voice] LLM classification error: %v", err)
+		// Timeouts and non-2xx must carry a duration too, or the slowest
+		// requests are exactly the ones with no number.
+		log.Printf("[Vale Voice] LLM classification error after %d ms: %v", llmMS, err)
 		return nil, fmt.Errorf("intent classification failed: %w", err)
 	}
 
+	// Strict parse (K-08, AGENTS.md §3.3 item 1): a label with no router
+	// entry is a classification FAILURE. It used to be coerced to
+	// TIDAK_DIKENAL, which hid a classifier fault inside a legitimate class.
+	// ClassifyIntent already rejects out-of-enum labels; this second check
+	// guards the invariant "every label that reaches the router has a route"
+	// in case the two lists ever drift apart.
 	intent := result.Intent
 	if _, ok := intentRouterTable[intent]; !ok {
-		log.Printf("[Vale Voice] LLM returned unknown label %q, treating as %s", intent, model.IntentTidakDikenal)
-		intent = model.IntentTidakDikenal
+		log.Printf("[Vale Voice] classification failure class=%s (label has no route, llm_ms=%d)", LLMFailureOutOfEnum, llmMS)
+		return nil, fmt.Errorf("intent classification failed: %w", &ClassificationError{
+			Class: LLMFailureOutOfEnum, RawResponse: result.RawResponse,
+		})
 	}
-	log.Printf("[Vale Voice] parsed intent label: %s", intent)
+	log.Printf("[Vale Voice] parsed intent label: %s (llm_ms=%d)", intent, llmMS)
 
 	out := intentRouterTable[intent]
 	resp := &model.VoiceCommandResponse{
@@ -96,20 +111,21 @@ func (s *VoiceService) ProcessCommand(ctx context.Context, hwUserID, transcript 
 		resp.ShowSOS = true
 	}
 
-	// BANTUAN notifies the Guardian via FCM, AND via the persisted
+	// BANTUAN notifies the Guardian via FCM AND via the persisted
 	// guardian_notifications feed (GET /guardian/notifications, already
-	// polled by the Guardian app). The FCM leg alone is not enough today:
-	// the Flutter client has no FCM registration code yet (docs/FCM_STATUS.md),
-	// so SendToUsers always finds zero registered devices in practice — this
-	// was F6 in reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md,
-	// resolved 2026-10-16. The notifications feed works independently of FCM.
+	// polled by the Guardian app). The feed is the durable record; FCM is the
+	// timely one.
 	if intent == model.IntentBantuan {
 		if guardianID, hwProfileID, gErr := s.hwGuardian(ctx, hwUserID); gErr == nil && guardianID != nil {
-			_ = s.notification.SendToUsers(ctx, []string{*guardianID},
+			_ = s.notification.SendToUsers(ctx, []string{*guardianID}, hwProfileID,
 				"Permintaan Bantuan", "Heart Warrior Anda meminta untuk dihubungi.",
 				map[string]string{"type": "bantuan", "hw_id": hwProfileID}, "high")
-			s.guardianNotification.Create(ctx, hwProfileID, "bantuan",
-				"Permintaan Bantuan", "Heart Warrior Anda meminta untuk dihubungi.")
+			if s.guardianNotification != nil {
+				if err := s.guardianNotification.Create(ctx, hwProfileID, model.NotificationBantuan,
+					"Permintaan Bantuan", "Heart Warrior Anda meminta untuk dihubungi."); err != nil {
+					log.Printf("[voice] inbox insert failed (bantuan): %v", err)
+				}
+			}
 		}
 	}
 
@@ -128,33 +144,6 @@ func (s *VoiceService) hwGuardian(ctx context.Context, hwUserID string) (*string
 		return nil, "", errors.New("heart warrior profile not found")
 	}
 	return guardianID, profileID, err
-}
-
-// patientContext loads the HW's age + primary diagnosis for the LLM system
-// prompt. Missing profile, missing fields, or any query error yields nil —
-// the classifier then falls back to the static base prompt (fail-safe: a
-// logging-stage lookup must never fail the voice request).
-func (s *VoiceService) patientContext(ctx context.Context, hwUserID string) *PatientContext {
-	var age sql.NullInt64
-	var diagnosis sql.NullString
-	if err := s.pool.QueryRow(ctx,
-		`SELECT age, primary_diagnosis FROM heart_warrior_profiles WHERE user_id = $1`, hwUserID,
-	).Scan(&age, &diagnosis); err != nil {
-		return nil
-	}
-	var pc PatientContext
-	if age.Valid {
-		a := int(age.Int64)
-		pc.Age = &a
-	}
-	if diagnosis.Valid && diagnosis.String != "" {
-		d := diagnosis.String
-		pc.Diagnosis = &d
-	}
-	if pc.Age == nil && pc.Diagnosis == nil {
-		return nil
-	}
-	return &pc
 }
 
 func (s *VoiceService) logCommand(ctx context.Context, hwUserID, transcript, intent, action string) {

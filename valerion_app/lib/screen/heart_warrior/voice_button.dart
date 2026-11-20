@@ -268,7 +268,19 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
         _consecutiveUnknown = 0;
       }
     } catch (e) {
+      // Fail-safe policy: a classification failure is escalated exactly like
+      // TIDAK_DIKENAL (same counter, same two-in-a-row SOS) but is LOGGED as a
+      // failure and never turned into a label. The backend answers 502
+      // `classification_failed` for timeout / non-2xx / malformed / out-of-enum
+      // (voice_handler.go); a transport error reaches this same path because an
+      // utterance nobody managed to classify must not be silently dropped.
+      final failure = e is ApiException && e.message == 'classification_failed'
+          ? 'classification_failed(status=${e.statusCode})'
+          : 'transport(${e is ApiException ? 'status=${e.statusCode}' : e.runtimeType})';
       _consecutiveUnknown++;
+      debugPrint('[ValeVoice] classification_failure=$failure '
+          'consecutive=$_consecutiveUnknown -> '
+          '${_consecutiveUnknown >= 2 ? 'sos' : 'retry'}');
       _response = VoiceCommandResponse(
         intent: 'error',
         action: 'none',

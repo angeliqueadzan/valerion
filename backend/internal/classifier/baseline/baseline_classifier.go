@@ -135,18 +135,22 @@ func min3(a, b, c int) int {
 }
 
 // EvalInput is one labeled test phrase for the Bab 4 evaluation protocol.
+// LanguageGroup is one of BI_BAKU, JAWA_MIX, SUNDA_MIX per CLAUDE.md §7 —
+// empty when the dataset predates that column.
 type EvalInput struct {
-	Transcript  string
-	GroundTruth string
+	Transcript    string
+	GroundTruth   string
+	LanguageGroup string
 }
 
 // EvalResult pairs a classification against its ground truth for confusion
 // matrix calculation.
 type EvalResult struct {
-	Transcript  string
-	GroundTruth string
-	Predicted   string
-	Correct     bool
+	Transcript    string
+	GroundTruth   string
+	Predicted     string
+	Correct       bool
+	LanguageGroup string
 }
 
 // ClassifyBatch runs Classify on a slice of transcripts and returns
@@ -157,10 +161,11 @@ func ClassifyBatch(inputs []EvalInput) []EvalResult {
 	for i, in := range inputs {
 		predicted := Classify(in.Transcript)
 		results[i] = EvalResult{
-			Transcript:  in.Transcript,
-			GroundTruth: in.GroundTruth,
-			Predicted:   predicted,
-			Correct:     predicted == in.GroundTruth,
+			Transcript:    in.Transcript,
+			GroundTruth:   in.GroundTruth,
+			Predicted:     predicted,
+			Correct:       predicted == in.GroundTruth,
+			LanguageGroup: in.LanguageGroup,
 		}
 	}
 	return results
