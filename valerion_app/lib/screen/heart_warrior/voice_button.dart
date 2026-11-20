@@ -7,6 +7,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../../config/theme.dart';
 import '../../model/voice_command.dart';
 import '../../provider/silent_mode_provider.dart';
+import '../../provider/voice_session_provider.dart';
 import '../../service/api_service.dart';
 import '../../service/connectivity_service.dart';
 
@@ -44,7 +45,6 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
   bool _permissionPermanentlyDenied = false;
   bool _isOffline = false;
   VoiceCommandResponse? _response;
-  int _consecutiveUnknown = 0;
   Timer? _listenTimeoutTimer;
   StreamSubscription<bool>? _connectivitySub;
 
@@ -240,10 +240,15 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
 
     setState(() => _isProcessing = true);
 
+    // FR-16: the unknown-counter lives in VoiceSessionProvider, OUTSIDE the
+    // sheet's State, so ">= 2 consecutive" survives closing and reopening the
+    // sheet (two TIDAK_DIKENAL in two separate sessions still escalate).
+    final vsp = context.read<VoiceSessionProvider>();
+
     try {
       final resp = await _api.post('/voice/process', {
         'transcript': transcript,
-        'consecutive_unknown': _consecutiveUnknown,
+        'consecutive_unknown': vsp.consecutiveUnknown,
       });
       _response = VoiceCommandResponse.fromJson(resp);
       unawaited(_speak(_response!.message));
@@ -255,11 +260,10 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
       } else if (_response!.isOBAT) {
         _navigateToMedication();
       } else if (_response!.isGEJALA) {
-        _consecutiveUnknown = 0;
+        vsp.registerRecognized();
         _triggerYellowAlert(transcript);
       } else if (_response!.isTIDAK_DIKENAL) {
-        _consecutiveUnknown++;
-        if (_consecutiveUnknown >= 2) {
+        if (vsp.registerUnknown()) {
           _triggerSOS(
               subtitle:
                   'Perintah suara tidak dikenali dua kali berturut-turut. SOS dikirim otomatis.');
@@ -269,7 +273,7 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
         // server-side (voice_service.go) regardless of what the client does
         // with the response; the spoken message above is the HW-facing
         // confirmation. Nothing further to do client-side.
-        _consecutiveUnknown = 0;
+        vsp.registerRecognized();
       }
     } catch (e) {
       // Fail-safe policy: a classification failure is escalated exactly like
@@ -281,18 +285,18 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
       final failure = e is ApiException && e.message == 'classification_failed'
           ? 'classification_failed(status=${e.statusCode})'
           : 'transport(${e is ApiException ? 'status=${e.statusCode}' : e.runtimeType})';
-      _consecutiveUnknown++;
+      final escalated = vsp.registerUnknown();
       debugPrint('[ValeVoice] classification_failure=$failure '
-          'consecutive=$_consecutiveUnknown -> '
-          '${_consecutiveUnknown >= 2 ? 'sos' : 'retry'}');
+          'consecutive=${vsp.consecutiveUnknown} -> '
+          '${escalated ? 'sos' : 'retry'}');
       _response = VoiceCommandResponse(
         intent: 'error',
         action: 'none',
         message: 'Gagal memproses perintah.',
-        showSOS: _consecutiveUnknown >= 2,
+        showSOS: escalated,
       );
       unawaited(_speak(_response!.message));
-      if (_consecutiveUnknown >= 2) {
+      if (escalated) {
         _triggerSOS(
             subtitle:
                 'Perintah suara tidak dapat diproses dua kali berturut-turut. SOS dikirim otomatis.');
@@ -303,7 +307,9 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
   }
 
   void _triggerSOS({String? subtitle}) {
-    _consecutiveUnknown = 0;
+    // FR-16: the escalation fired — reset the cross-session streak (the
+    // fail-safe served its purpose).
+    context.read<VoiceSessionProvider>().registerSosDispatched();
     Navigator.pop(context);
     if (widget.onTriggerSOS != null) {
       widget.onTriggerSOS!(subtitle: subtitle);
@@ -316,7 +322,8 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
   }
 
   void _navigateToMedication() {
-    _consecutiveUnknown = 0;
+    // Recognized intent — reset the cross-session streak.
+    context.read<VoiceSessionProvider>().registerRecognized();
     Navigator.pop(context);
   }
 
@@ -331,6 +338,9 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
 
   @override
   Widget build(BuildContext context) {
+    // FR-16: watched so the warning chip updates while the cross-session
+    // counter lives in VoiceSessionProvider (survives sheet reopen).
+    final consecutiveUnknown = context.watch<VoiceSessionProvider>().consecutiveUnknown;
     return Container(
       padding: const EdgeInsets.all(32),
       decoration: const BoxDecoration(
@@ -405,7 +415,7 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
                     fontWeight: FontWeight.w500),
               ),
             ),
-          if (_consecutiveUnknown > 0)
+          if (consecutiveUnknown > 0)
             Container(
               margin: const EdgeInsets.only(top: 8),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -414,7 +424,7 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
-                'Peringatan: ${2 - _consecutiveUnknown} percobaan tersisa sebelum SOS otomatis',
+                'Peringatan: ${2 - consecutiveUnknown} percobaan tersisa sebelum SOS otomatis',
                 style: const TextStyle(
                     fontSize: 14,
                     color: ValerionTheme.darkText,

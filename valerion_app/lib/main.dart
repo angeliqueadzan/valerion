@@ -12,6 +12,7 @@ import 'provider/fall_guard_provider.dart';
 import 'provider/guardian_provider.dart';
 import 'provider/medication_provider.dart';
 import 'provider/silent_mode_provider.dart';
+import 'provider/voice_session_provider.dart';
 import 'screen/auth/login_screen.dart';
 import 'screen/auth/onboarding_screen.dart';
 import 'screen/auth/role_selection_screen.dart';
@@ -38,6 +39,7 @@ Future<void> main() async {
   final silent = SilentModeProvider();
   final fallGuard = FallGuardProvider();
   final emergency = EmergencyProvider();
+  final voiceSession = VoiceSessionProvider();
   await auth.bootstrap();
   await silent.load();
   // Silent Mode mutes medication reminder tones; keep already-scheduled
@@ -74,6 +76,7 @@ Future<void> main() async {
         ChangeNotifierProvider(create: (_) => MedicationProvider()),
         ChangeNotifierProvider(create: (_) => GuardianProvider()),
         ChangeNotifierProvider.value(value: fallGuard),
+        ChangeNotifierProvider.value(value: voiceSession),
       ],
       child: const ValerionApp(),
     ),
