@@ -21,7 +21,7 @@ import (
 // Services are nil on purpose: Setup only wires handlers, nothing is invoked.
 func TestClientRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	r := Setup(nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	r := Setup(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 
 	registered := map[string]bool{}
 	for _, ri := range r.Routes() {
@@ -80,7 +80,7 @@ func TestMonitoringStopped_HeartWarriorOnly(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const secret = "router-test-secret"
 	authService := service.NewAuthService(nil, nil, secret, 8, "unused")
-	r := Setup(authService, nil, nil, nil, nil, nil, nil, nil, nil)
+	r := Setup(authService, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 
 	token := func(role string) string {
 		claims := &service.Claims{

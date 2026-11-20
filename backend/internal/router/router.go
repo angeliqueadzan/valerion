@@ -17,9 +17,10 @@ func Setup(
 	guardianActivityService *service.GuardianActivityService,
 	guardianNotificationService *service.GuardianNotificationService,
 	savedLocationService *service.SavedLocationService,
+	allowedOrigins []string,
 ) *gin.Engine {
 	r := gin.Default()
-	r.Use(middleware.CORSMiddleware())
+	r.Use(middleware.CORSMiddleware(allowedOrigins))
 
 	authHandler := handler.NewAuthHandler(authService)
 	profileHandler := handler.NewProfileHandler(profileService)

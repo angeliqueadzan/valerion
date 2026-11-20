@@ -64,6 +64,12 @@ type Config struct {
 	// send `is_test` SOS payloads. Empty means the flag is always rejected:
 	// an unauthenticated test path could silently disable Guardian alerts.
 	TestSOSUserIDs []string
+
+	// CORSAllowedOrigins is the browser-origin allowlist for CORS headers
+	// (item 4). Native mobile clients never send an Origin header and are
+	// unaffected. Empty = dev fallback: localhost/127.0.0.1/10.0.2.2 origins
+	// only — production MUST set the real origins explicitly.
+	CORSAllowedOrigins []string
 }
 
 func Load() *Config {
@@ -82,6 +88,7 @@ func Load() *Config {
 		GeocodingAPIKey:         getEnv("GEOCODING_API_KEY", ""),
 		EncryptionKey:           getEnv("ENCRYPTION_KEY", ""),
 		TestSOSUserIDs:          splitCSV(getEnv("TEST_SOS_USER_IDS", "")),
+		CORSAllowedOrigins:      splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "")),
 	}
 
 	if cfg.DatabaseURL == "" {

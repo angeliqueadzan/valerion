@@ -73,6 +73,7 @@ func main() {
 		guardianActivityService,
 		guardianNotificationService,
 		savedLocationService,
+		cfg.CORSAllowedOrigins,
 	)
 
 	addr := ":" + cfg.Port
