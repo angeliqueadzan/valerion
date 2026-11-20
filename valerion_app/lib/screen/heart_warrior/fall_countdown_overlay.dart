@@ -46,7 +46,8 @@ class FallCountdownOverlay extends StatelessWidget {
                   sosDispatched
                       ? 'Mengirim SOS ke Guardian...'
                       : 'Mengirim SOS dalam $countdown detik',
-                  style: const TextStyle(fontSize: 22, color: Colors.white)),
+                  // NFR-04: emergency-screen text >= 28 sp.
+                  style: const TextStyle(fontSize: 28, color: Colors.white)),
               const SizedBox(height: 40),
               // Once sosDispatched flips true, the SOS can no longer be
               // stopped (FallGuardProvider.cancelCountdown no-ops by then —
@@ -70,8 +71,9 @@ class FallCountdownOverlay extends StatelessWidget {
                       sosDispatched
                           ? 'SOS SEDANG TERKIRIM'
                           : 'SAYA BAIK-BAIK SAJA',
+                      // NFR-04: emergency action label >= 28 sp.
                       style: const TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.bold)),
+                          fontSize: 28, fontWeight: FontWeight.bold)),
                 ),
               ),
               const SizedBox(height: 12),
@@ -87,7 +89,8 @@ class FallCountdownOverlay extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 20),
                   ),
                   child: const Text('KIRIM SOS SEKARANG',
-                      style: TextStyle(fontSize: 20)),
+                      // NFR-04: emergency action label >= 28 sp.
+                      style: TextStyle(fontSize: 28)),
                 ),
               ),
             ],

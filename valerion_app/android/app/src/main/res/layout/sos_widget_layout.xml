@@ -19,7 +19,7 @@
         android:gravity="center"
         android:text="SOS\nDARURAT"
         android:textColor="#FFFFFF"
-        android:textSize="20sp"
+        android:textSize="28sp"
         android:textStyle="bold"
         android:clickable="true"
         android:focusable="true" />

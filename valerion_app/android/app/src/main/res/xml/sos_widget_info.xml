@@ -2,8 +2,8 @@
 <!-- FR-06 home-screen SOS widget metadata. updatePeriodMillis=0 - this
      widget never needs a periodic refresh, its content is static. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:minWidth="80dp"
-    android:minHeight="80dp"
+    android:minWidth="120dp"
+    android:minHeight="120dp"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/sos_widget_layout"
     android:resizeMode="horizontal|vertical"

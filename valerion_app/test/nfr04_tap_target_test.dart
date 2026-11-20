@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:valerion_app/config/theme.dart';
 import 'package:valerion_app/screen/guardian/activity_screen.dart';
 import 'package:valerion_app/screen/guardian/hw_health_form_screen.dart';
+import 'package:valerion_app/screen/heart_warrior/fall_countdown_overlay.dart';
 import 'package:valerion_app/widget/neumorphic_widgets.dart';
 
 /// NFR-04 evidence for the two tap targets R-05 flagged as below 48 dp
@@ -113,5 +116,56 @@ void main() {
     await tester.pump();
     expect(tester.getSize(_tapTargetOf('Diabetes')).height,
         greaterThanOrEqualTo(48.0));
+  });
+
+  // --- 5a (audit NFR-04 gap): emergency-screen text and SOS widget bounds ---
+
+  double _fontSizeOf(WidgetTester tester, String label) {
+    final text = tester.widget<Text>(find.text(label));
+    final explicit = text.style?.fontSize;
+    if (explicit != null) return explicit;
+    // No explicit style: fail the bound by reporting 0 (the assertion then
+    // names the offending label).
+    return 0;
+  }
+
+  testWidgets('fall countdown overlay emergency text is >= 28 sp', (tester) async {
+    await tester.pumpWidget(_app(FallCountdownOverlay(
+      countdown: 10,
+      sosDispatched: false,
+      onCancel: () {},
+      onSendNow: () {},
+    )));
+
+    // Title (34 sp) plus the three texts the audit flagged as below 28 sp:
+    // status line, cancel label, send-now label.
+    for (final label in [
+      'TERDETEKSI JATUH',
+      'Mengirim SOS dalam 10 detik',
+      'SAYA BAIK-BAIK SAJA',
+      'KIRIM SOS SEKARANG',
+    ]) {
+      expect(_fontSizeOf(tester, label), greaterThanOrEqualTo(28.0),
+          reason: '"$label" on the emergency countdown screen');
+    }
+  });
+
+  test('SOS home-screen widget offers a >= 120 dp target at 28 sp label',
+      () {
+    final infoXml = File(
+            'android/app/src/main/res/xml/sos_widget_info.xml')
+        .readAsStringSync();
+    expect(infoXml, contains('android:minWidth="120dp"'),
+        reason: 'NFR-04: tombol SOS minimal 120x120 dp');
+    expect(infoXml, contains('android:minHeight="120dp"'),
+        reason: 'NFR-04: tombol SOS minimal 120x120 dp');
+
+    final layoutXml = File(
+            'android/app/src/main/res/layout/sos_widget_layout.xml')
+        .readAsStringSync();
+    expect(layoutXml, contains('android:textSize="28sp"'),
+        reason: 'NFR-04: emergency label >= 28 sp');
+    expect(layoutXml, contains('match_parent'),
+        reason: 'the tappable TextView must fill the >= 120 dp cell');
   });
 }
