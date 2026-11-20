@@ -43,8 +43,100 @@ class FallGuardService : Service(), SensorEventListener {
         const val NOTIFICATION_ID = 1001
         const val SENSOR_EVENT_CHANNEL = "valerion/sensor_events"
 
+        // Alarm-style channel/notification for the fall-suspected countdown,
+        // separate from the silent CHANNEL_ID monitoring notification above —
+        // this one must actually wake the screen from locked/off (see
+        // reports-history/bugs/kritis/fallguard-overlay-tidak-muncul-layar-mati.md).
+        const val FALL_ALERT_CHANNEL_ID = "valerion_fall_alert_channel"
+        const val FALL_ALERT_NOTIFICATION_ID = 1002
+        const val ACTION_SHOW_FALL_ALERT = "id.valerion.app.ACTION_SHOW_FALL_ALERT"
+
+        /// Posts the full-screen-intent notification that wakes the screen
+        /// and brings MainActivity to front over the lock screen (its
+        /// onCreate/onNewIntent reads ACTION_SHOW_FALL_ALERT and sets
+        /// showWhenLocked/turnScreenOn — Dart's _beginCountdown() calls this
+        /// via the "showFallAlert" MethodChannel case in MainActivity).
+        /// Called from a Context that may or may not be this service's own.
+        fun showFallAlert(context: Context, withCancelAction: Boolean = false) {
+            ensureFallAlertChannel(context)
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = ACTION_SHOW_FALL_ALERT
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = NotificationCompat.Builder(context, FALL_ALERT_CHANNEL_ID)
+                .setContentTitle("Kemungkinan jatuh terdeteksi")
+                .setContentText("Ketuk untuk membuka dan batalkan jika Anda baik-baik saja")
+                .setSmallIcon(android.R.drawable.ic_menu_call)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setFullScreenIntent(pendingIntent, true)
+                .setContentIntent(pendingIntent)
+                .setOngoing(true)
+            if (withCancelAction) {
+                // D9: Flutter engine is gone, so the in-app CANCEL button does
+                // not exist yet — this action is the only way to abort the
+                // native countdown without opening the app.
+                val cancelIntent = Intent(context, FallCancelReceiver::class.java).apply {
+                    action = FallCancelReceiver.ACTION_CANCEL_FALL
+                }
+                val cancelPending = PendingIntent.getBroadcast(
+                    context, 1, cancelIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    "SAYA BAIK-BAIK SAJA",
+                    cancelPending
+                )
+            }
+            val notification = builder.build()
+            ContextCompat.getSystemService(context, NotificationManager::class.java)
+                ?.notify(FALL_ALERT_NOTIFICATION_ID, notification)
+        }
+
+        /// Cancels the fall-alert notification. Called on cancel/acknowledge
+        /// from Dart ("dismissFallAlert") — does NOT touch MainActivity's
+        /// showWhenLocked/turnScreenOn flags, that reset happens in
+        /// MainActivity itself (it has no Activity reference here).
+        fun dismissFallAlert(context: Context) {
+            ContextCompat.getSystemService(context, NotificationManager::class.java)
+                ?.cancel(FALL_ALERT_NOTIFICATION_ID)
+        }
+
+        private fun ensureFallAlertChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    FALL_ALERT_CHANNEL_ID,
+                    "FallGuard Alert",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Peringatan kemungkinan jatuh terdeteksi"
+                    // Deliberately left at system defaults (sound+vibration
+                    // ON) — unlike CHANNEL_ID's monitoring notification,
+                    // this one must grab attention through a pocket/lock
+                    // screen, same reasoning as FallAlarmService.
+                }
+                context.getSystemService(NotificationManager::class.java)
+                    .createNotificationChannel(channel)
+            }
+        }
+
         internal var flutterEngine: FlutterEngine? = null
         private var sensorEventSink: EventChannel.EventSink? = null
+
+        // D9 native fallback, live only between onCreate() and onDestroy().
+        // Fed samples only while sensorEventSink == null (Dart not listening);
+        // Dart stays the single detector whenever it is alive.
+        @Volatile internal var nativeCountdown: NativeFallCountdown? = null
+        private var nativeDetector: NativeFallDetector? = null
+
+        /// Called by MainActivity when Dart starts monitoring after the
+        /// process was dead. See [NativeFallCountdown.adopt].
+        internal fun adoptNativeFall(): Map<String, Any>? = nativeCountdown?.adopt()
 
         // Credentials handed down from Dart when the service is started, so the
         // service can PATCH location updates on its own while the app is in the
@@ -63,13 +155,32 @@ class FallGuardService : Service(), SensorEventListener {
         // Last time a location post was rejected as unauthorized (401/403).
         // Posts back off for 1 h afterwards instead of spamming a dead token;
         // the next app-open startService() hands down a fresh JWT.
-        private var lastAuthFailureAt = 0L
+        @Volatile private var lastAuthFailureAt = 0L
 
-        // Sampling periods in microseconds (SensorManager takes µs, not Hz).
-        // Matches the FallGuard spec: 50 Hz moving, 10 Hz still, 5 Hz at night.
-        private const val RATE_MOVING_US = 20_000    // 50 Hz
-        private const val RATE_STILL_US = 100_000    // 10 Hz
-        private const val RATE_NIGHT_US = 200_000    // 5 Hz
+        /// Called by MainActivity whenever Dart hands down credentials
+        /// (login, cold start, silent session refresh - K-07). Null values
+        /// are ignored so a partial call can never blank a working token.
+        /// Clears the auth-failure backoff: it described the previous token.
+        internal fun onFreshCredentials(token: String?, baseUrl: String?) {
+            if (token != null) authToken = token
+            if (baseUrl != null) apiBaseUrl = baseUrl
+            if (token != null) lastAuthFailureAt = 0L
+        }
+
+        // Laju sampling tetap 50 Hz (D2, 2026-11-15).
+        //
+        // Sebelumnya adaptif: 10 Hz saat diam, 5 Hz pukul 22:00-06:00. Dihapus karena
+        // puncak impak jatuh berlangsung puluhan milidetik - pada 5 Hz (200 ms/sampel)
+        // impak bisa terlewat, sehingga sensitivitas deteksi menjadi fungsi jam. Itu
+        // confound untuk Bab 4 dan risiko nyata pada jatuh malam hari.
+        //
+        // 50 Hz = 20_000 mikrodetik (SensorManager memakai mikrodetik, bukan Hz).
+        // The OS treats this as a hint: delivery may be faster, and on some
+        // devices slower under load - the real rate must be measured on device.
+        private const val RATE_US = 20_000
+        private const val RATE_HZ = 1_000_000 / RATE_US
+
+        private const val LOG_TAG = "FallGuard"
 
         /// Called by MainActivity once the FlutterEngine exists. The EventChannel
         /// is bound to the engine (not to a service instance), so it must be set
@@ -81,6 +192,10 @@ class FallGuardService : Service(), SensorEventListener {
             channel.setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     sensorEventSink = events
+                    // Dart takes over detection: drop any half-observed native
+                    // window so the two detectors never share a state. An
+                    // active native countdown is left alone for adoptNativeFall().
+                    if (nativeCountdown?.isActive() != true) nativeDetector?.reset()
                 }
 
                 override fun onCancel(arguments: Any?) {
@@ -154,8 +269,6 @@ class FallGuardService : Service(), SensorEventListener {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val httpExecutor = Executors.newSingleThreadExecutor()
-
-    private var samplingRate = RATE_MOVING_US
 
     private val locationClient: FusedLocationProviderClient by lazy {
         LocationServices.getFusedLocationProviderClient(this)
@@ -255,8 +368,35 @@ class FallGuardService : Service(), SensorEventListener {
             }
         }
 
+        val countdown = NativeFallCountdown(applicationContext) { nativeDetector?.reset() }
+        nativeCountdown = countdown
+        nativeDetector = NativeFallDetector(
+            clockMs = { android.os.SystemClock.elapsedRealtime() },
+            scheduler = MainLooperScheduler,
+            onFallSuspected = { impactElapsedMs ->
+                // Convert the monotonic impact time to wall-clock for the API.
+                val ageMs = android.os.SystemClock.elapsedRealtime() - impactElapsedMs
+                countdown.start(System.currentTimeMillis() - ageMs)
+            }
+        )
+
         registerSensors()
         startLocationUpdates()
+
+        // Reached only after startForeground() succeeded: monitoring is
+        // really on. Clears any "monitoring stopped" state and re-arms the
+        // watchdog (FR-26).
+        MonitoringWatchdog.onServiceRunning(applicationContext)
+    }
+
+    private object MainLooperScheduler : NativeFallDetector.Scheduler {
+        private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        override fun schedule(delayMs: Long, task: () -> Unit): Any {
+            val r = Runnable(task)
+            handler.postDelayed(r, delayMs)
+            return r
+        }
+        override fun cancel(handle: Any) = handler.removeCallbacks(handle as Runnable)
     }
 
     /**
@@ -289,7 +429,7 @@ class FallGuardService : Service(), SensorEventListener {
     }
 
     private fun buildNotification(): Notification {
-        // FR-17 lock-screen quick action: one tap, no confirmation, same
+        // FR-06 lock-screen quick action: one tap, no confirmation, same
         // native path the home-screen widget uses (SosBroadcastReceiver) —
         // deliberately available without unlocking (notification actions
         // are tappable from the lock screen by default). This action only
@@ -315,8 +455,32 @@ class FallGuardService : Service(), SensorEventListener {
     }
 
     private fun registerSensors() {
-        accelerometer?.let { sensorManager.registerListener(this, it, samplingRate) }
-        gyroscope?.let { sensorManager.registerListener(this, it, samplingRate) }
+        accelerometer?.let { sensorManager.registerListener(this, it, RATE_US) }
+        gyroscope?.let { sensorManager.registerListener(this, it, RATE_US) }
+        logSessionParameters()
+    }
+
+    /**
+     * One line per monitoring session with every parameter that affects
+     * detection, so a Bab 4 trial can be tied to the exact configuration it
+     * ran under (AGENTS.md 3.4: parameters are experimental variables and must
+     * be logged). Values are read from the constants the native detector
+     * actually uses, never retyped here. Info level on purpose: it must
+     * survive in a release build's logcat. No patient data in this line.
+     */
+    private fun logSessionParameters() {
+        android.util.Log.i(
+            LOG_TAG,
+            "[FallGuard] detector=native" +
+                " sampling=${RATE_HZ}Hz" +
+                " impact=${NativeFallDetector.IMPACT_THRESHOLD_G}G" +
+                " stillness=${NativeFallDetector.STILLNESS_THRESHOLD_G}G/" +
+                "${NativeFallDetector.STILLNESS_DURATION_MS / 1000}s" +
+                " gyro=${NativeFallDetector.GYRO_CONFIRM_THRESHOLD_RAD_PER_SEC}rad/s" +
+                " settle=${NativeFallDetector.POST_IMPACT_SETTLE_GRACE_MS}ms" +
+                " countdown=${NativeFallCountdown.COUNTDOWN_SECONDS}s" +
+                " accel=${accelerometer != null} gyroSensor=${gyroscope != null}"
+        )
     }
 
     private fun hasLocationPermission(): Boolean {
@@ -435,21 +599,6 @@ class FallGuardService : Service(), SensorEventListener {
                             event.values[2] * event.values[2]).toDouble()
                 ) / 9.80665
                 data["magnitude"] = magnitudeG
-
-                // Adaptive sampling based on movement and time of day.
-                // Still = near 1 G (device at rest under gravity), mirroring
-                // the Dart stillness floor |M-1| <= 0.3 G.
-                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-                val newRate = when {
-                    hour >= 22 || hour < 6 -> RATE_NIGHT_US
-                    kotlin.math.abs(magnitudeG - 1.0) <= 0.3 -> RATE_STILL_US
-                    else -> RATE_MOVING_US
-                }
-                if (newRate != samplingRate) {
-                    samplingRate = newRate
-                    sensorManager.unregisterListener(this)
-                    registerSensors()
-                }
             }
             Sensor.TYPE_GYROSCOPE -> {
                 data["type"] = "gyroscope"
@@ -459,7 +608,37 @@ class FallGuardService : Service(), SensorEventListener {
             }
         }
 
-        sensorEventSink?.success(data)
+        // K-06: debug-only trace recording, fed from exactly the stream the
+        // app consumes (including while no Dart engine is listening), so a
+        // recording captures the deployed pipeline rather than a
+        // reconstruction. No-op until a trace is started.
+        when (event.sensor.type) {
+            Sensor.TYPE_ACCELEROMETER -> FallTraceRecorder.onAccel(
+                event.timestamp / 1_000_000L,
+                event.values[0],
+                event.values[1],
+                event.values[2]
+            )
+            Sensor.TYPE_GYROSCOPE -> FallTraceRecorder.onGyro(
+                event.values[0],
+                event.values[1],
+                event.values[2]
+            )
+        }
+
+        val sink = sensorEventSink
+        if (sink != null) {
+            sink.success(data)
+        } else {
+            // D9: Flutter engine/stream is gone (process killed, activity
+            // destroyed) — previously these samples were silently dropped.
+            when (event.sensor.type) {
+                Sensor.TYPE_ACCELEROMETER ->
+                    nativeDetector?.onAccel(event.values[0], event.values[1], event.values[2])
+                Sensor.TYPE_GYROSCOPE ->
+                    nativeDetector?.onGyro(event.values[0], event.values[1], event.values[2])
+            }
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -474,17 +653,38 @@ class FallGuardService : Service(), SensorEventListener {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         sensorEventSink = null
+        nativeDetector?.reset()
+        nativeDetector = null
+        nativeCountdown?.shutdown()
+        nativeCountdown = null
 
-        // Restart the service if the system killed it (FR-16), but not when the
+        // Monitor service (FR-26, K-01): the service is going away and nobody
+        // logged out. Tell the Heart Warrior and report to the backend BEFORE
+        // the restart attempt below — if that restart succeeds, onCreate
+        // clears the notification again; if it does not, the alert stands.
+        if (!stoppingIntentionally) {
+            MonitoringWatchdog.onServiceDestroyedUnexpectedly(applicationContext)
+        }
+
+        // Restart the service if the system killed it (FR-26), but not when the
         // user stopped it deliberately — otherwise stopService() can never win.
         val canRestart = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
             foregroundTypeMask(this) != null
         if (!stoppingIntentionally && canRestart) {
             val restartIntent = Intent(this, FallGuardService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(restartIntent)
-            } else {
-                startService(restartIntent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(restartIntent)
+                } else {
+                    startService(restartIntent)
+                }
+            } catch (e: Exception) {
+                // Android 12+ may refuse a foreground-service start from the
+                // background (ForegroundServiceStartNotAllowedException).
+                // Uncaught, that would crash the process inside onDestroy.
+                // The stop was already reported above, and the watchdog keeps
+                // checking until the app is opened again.
+                android.util.Log.w(LOG_TAG, "[FallGuard] restart refused: ${e.javaClass.simpleName}")
             }
         } else {
             // Explicit stop (logout): drop the in-memory credentials too, so

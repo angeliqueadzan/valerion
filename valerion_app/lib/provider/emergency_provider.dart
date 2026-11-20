@@ -30,12 +30,6 @@ class EmergencyProvider extends ChangeNotifier {
 
   StreamSubscription<int>? _batterySub;
 
-  // Guards against spamming the Guardian with one notification per poll while
-  // the battery stays low. Reset once the device charges back above 30%.
-  bool _lowBatteryNotified = false;
-  static const int _lowBatteryThreshold = 20;
-  static const int _lowBatteryResetThreshold = 30;
-
   List<EmergencyAlert> get alerts => _alerts;
   bool get loading => _loading;
   String? get error => _error;
@@ -57,42 +51,19 @@ class EmergencyProvider extends ChangeNotifier {
     return _batteryLevel;
   }
 
-  /// Starts periodic battery polling. Call from the Heart Warrior side only:
-  /// the low-battery notification is raised by the HW's own device for its
-  /// linked Guardian.
+  /// Starts periodic battery polling so the latest level is available for the
+  /// SOS payload. Low-battery Guardian notifications are raised server-side
+  /// from `hw_locations` (`PATCH /heart-warrior/location`), never here: the
+  /// client has no endpoint to post them and a per-poll counter would spam the
+  /// inbox.
   Future<void> startBatteryMonitoring() async {
     if (_batterySub != null) return;
     await refreshBatteryLevel();
-    _checkLowBattery(_batteryLevel);
 
     _batterySub = _batteryService.batteryStream.listen((level) {
       _batteryLevel = level;
       notifyListeners();
-      _checkLowBattery(level);
     });
-  }
-
-  void _checkLowBattery(int level) {
-    if (level <= _lowBatteryThreshold && !_lowBatteryNotified) {
-      _lowBatteryNotified = true;
-      _sendLowBatteryNotification(level);
-    } else if (level >= _lowBatteryResetThreshold && _lowBatteryNotified) {
-      _lowBatteryNotified = false;
-    }
-  }
-
-  Future<void> _sendLowBatteryNotification(int level) async {
-    try {
-      await _api.post('/guardian/notifications', {
-        'type': 'low_battery',
-        'title': 'Baterai Rendah',
-        'detail': 'Baterai perangkat Heart Warrior tersisa $level%.',
-      });
-    } catch (_) {
-      // Best-effort: a failed notification must not break the app. Allow a
-      // retry on the next poll rather than latching the flag on failure.
-      _lowBatteryNotified = false;
-    }
   }
 
   /// Sends the Red Alert SOS. Retries once after a short delay on failure

@@ -45,7 +45,7 @@ class SensorSample {
 /// Dart side of the FallGuard native bridge.
 ///
 /// - `valerion/fall_guard` MethodChannel: lifecycle control (start/stop) plus
-///   credential persistence for the SOS Widget/lock-screen action (FR-17),
+///   credential persistence for the SOS Widget/lock-screen action (FR-06),
 ///   implemented in MainActivity.kt.
 /// - `valerion/sensor_events` EventChannel: the raw accelerometer + gyroscope
 ///   stream from the native Android Foreground Service (FallGuardService.kt).
@@ -83,7 +83,7 @@ class FallGuardService {
   }
 
   /// Persists the JWT + API base URL to the native encrypted store
-  /// independent of FallGuard's own lifecycle (FR-17 SOS Widget needs to
+  /// independent of FallGuard's own lifecycle (FR-06 SOS Widget needs to
   /// authenticate even when FallGuard monitoring is off — previously
   /// credentials were only written as a side effect of [startService]).
   /// Call once per login/token refresh, not tied to FallGuard start/stop.
@@ -100,6 +100,63 @@ class FallGuardService {
       // Best-effort: a failed persist must not block login. FallGuard's own
       // startService() still writes these too, as a second chance.
     }
+  }
+
+  /// Posts the native full-screen-intent notification that wakes the screen
+  /// and shows MainActivity over the lock screen — call when a fall is
+  /// suspected (FallGuardProvider._beginCountdown), otherwise the countdown
+  /// overlay is invisible (and uncancellable) whenever the screen is off.
+  /// Best-effort: a failed native call must not crash the Dart state
+  /// machine, it just means the overlay stays in-app-only this time.
+  Future<void> showFallAlert() async {
+    try {
+      await _channel.invokeMethod('showFallAlert');
+    } catch (_) {}
+  }
+
+  /// Cancels the fall-alert notification and resets MainActivity's
+  /// showWhenLocked/turnScreenOn flags. Call on cancel, acknowledge, or stop.
+  Future<void> dismissFallAlert() async {
+    try {
+      await _channel.invokeMethod('dismissFallAlert');
+    } catch (_) {}
+  }
+
+  /// D9: if the native fallback detector caught a fall while the Flutter
+  /// process was dead and its countdown is still running, take it over. The
+  /// native side stops (without sending an SOS) and Dart runs the remaining
+  /// seconds, so exactly one side ever dispatches. Null when nothing to adopt.
+  Future<({int remainingSeconds, DateTime detectedAt})?> adoptNativeFall() async {
+    try {
+      final m = await _channel.invokeMapMethod<String, dynamic>('adoptNativeFall');
+      if (m == null) return null;
+      return (
+        remainingSeconds: (m['remainingSeconds'] as num).toInt(),
+        detectedAt: DateTime.fromMillisecondsSinceEpoch(
+            (m['detectedAtMs'] as num).toInt()),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// True when the OS will honour `setFullScreenIntent` (Android 14+ requires
+  /// the user to grant "Full-screen notifications" for non-calling apps).
+  /// Without it the fall alert is demoted to a heads-up notification and the
+  /// screen stays off. Fails open on non-Android platforms.
+  Future<bool> canUseFullScreenIntent() async {
+    try {
+      return await _channel.invokeMethod<bool>('canUseFullScreenIntent') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Opens the OS screen where the user grants full-screen notifications.
+  Future<void> openFullScreenIntentSettings() async {
+    try {
+      await _channel.invokeMethod('openFullScreenIntentSettings');
+    } catch (_) {}
   }
 
   /// Raw sensor readings from the native Foreground Service. Emits only while

@@ -1,5 +1,7 @@
 import 'package:permission_handler/permission_handler.dart';
 
+import 'fall_guard_service.dart';
+
 /// Snapshot of the runtime permissions FallGuard depends on.
 ///
 /// Critical for full operation: [locationAlways] (background GPS posts from
@@ -13,16 +15,24 @@ class FallGuardPermissionStatus {
   final PermissionStatus notification;
   final PermissionStatus microphone;
 
+  /// Android 14+ only: false when "Full-screen notifications" is not granted,
+  /// so the fall alert cannot wake the screen from locked/off.
+  final bool canWakeScreen;
+
   const FallGuardPermissionStatus({
     required this.locationAlways,
     required this.activityRecognition,
     required this.notification,
     required this.microphone,
+    required this.canWakeScreen,
   });
 
   /// Minimum for full FallGuard operation (background GPS + motion sensors).
   bool get fallGuardReady =>
       locationAlways.isGranted && activityRecognition.isGranted;
+
+  /// The countdown overlay can only be cancelled if the screen actually wakes.
+  bool get needsFullScreenIntent => !canWakeScreen;
 
   /// True when a critical permission is permanently denied, i.e. only the
   /// system Settings screen can still grant it — the UI must deep-link there
@@ -39,6 +49,7 @@ Future<FallGuardPermissionStatus> checkFallGuardPermissions() async {
     activityRecognition: await Permission.activityRecognition.status,
     notification: await Permission.notification.status,
     microphone: await Permission.microphone.status,
+    canWakeScreen: await FallGuardService().canUseFullScreenIntent(),
   );
 }
 

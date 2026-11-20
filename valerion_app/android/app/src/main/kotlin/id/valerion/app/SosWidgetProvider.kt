@@ -8,7 +8,7 @@ import android.content.Intent
 import android.widget.RemoteViews
 
 /**
- * Home-screen SOS widget (FR-17). One button, one tap, no confirmation —
+ * Home-screen SOS widget (FR-06). One button, one tap, no confirmation -
  * broadcasts to [SosBroadcastReceiver], the same native, Flutter-independent
  * path the lock-screen notification action uses
  * (FallGuardService.buildNotification()).

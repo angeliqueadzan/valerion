@@ -28,8 +28,19 @@
     <!-- Required on Android 13+ to show the FGS + FCM notifications. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Medication reminders: lets flutter_local_notifications re-create its
+         scheduled alarms after a reboot (the OS drops them on power-off). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Required on Android 14+ (API 34) for the FallGuard fall-alert
+         notification's setFullScreenIntent(): without it the system
+         demotes the alert to a normal heads-up notification instead of
+         waking the screen from locked/off (reports-history/bugs/kritis/
+         fallguard-overlay-tidak-muncul-layar-mati.md). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
     <application
-        android:name="${applicationName}"
+        android:name=".ValerionApp"
         android:label="Valerion"
         android:icon="@mipmap/ic_launcher">
 
@@ -68,7 +79,7 @@
             android:foregroundServiceType="location|health" />
 
         <!--
-          FR-17 SOS Widget: home-screen widget (SosWidgetProvider) and its
+          FR-06 SOS Widget: home-screen widget (SosWidgetProvider) and its
           tap handler (SosBroadcastReceiver), shared by the lock-screen
           notification action in FallGuardService. exported=true on the
           widget provider is required — the launcher/home-screen process
@@ -89,6 +100,57 @@
         <receiver
             android:name=".SosBroadcastReceiver"
             android:exported="false" />
+        <!-- D9: "SAYA BAIK-BAIK SAJA" action on the native fall alert. -->
+        <receiver
+            android:name=".FallCancelReceiver"
+            android:exported="false" />
+
+        <!-- K-06 debug-only trace recorder control, driven from adb:
+             adb shell am broadcast -n id.valerion.app/.TraceControlReceiver
+                 -a id.valerion.app.TRACE_START
+             exported=true is required for the adb shell UID to reach it.
+             Runtime-gated on FLAG_DEBUGGABLE, so a release APK ignores every
+             action. See TraceControlReceiver.kt. -->
+        <receiver
+            android:name=".TraceControlReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="id.valerion.app.TRACE_START" />
+                <action android:name="id.valerion.app.TRACE_MARK_FALL" />
+                <action android:name="id.valerion.app.TRACE_STOP" />
+                <action android:name="id.valerion.app.TRACE_STATE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- FR-26 monitor service: 15-minute watchdog that reports when the
+             FallGuard foreground service is dead without a logout. The boot
+             actions only re-arm the alarm (the OS drops alarms on reboot);
+             they are protected system broadcasts, so exported=false still
+             receives them. Needs RECEIVE_BOOT_COMPLETED (declared above). -->
+        <receiver
+            android:name=".MonitoringWatchdogReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Medication reminders (flutter_local_notifications): fires the
+             scheduled notification, and reschedules after reboot/app update. -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
 
         <!-- FCM: the firebase_messaging Flutter plugin's messaging service. -->
         <service
@@ -99,10 +161,12 @@
             </intent-filter>
         </service>
 
-        <!-- FCM defaults: alert channel + icon used for background messages. -->
+        <!-- FCM defaults: alert channel + icon used for background messages.
+             The channel named here must be created by the app or FCM falls
+             back to a low-importance channel; ValerionApp creates it. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="valerion_alerts" />
+            android:value="valerion_alerts_v2" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@mipmap/ic_launcher" />

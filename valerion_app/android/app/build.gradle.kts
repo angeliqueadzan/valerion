@@ -19,6 +19,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Required by flutter_local_notifications (medication reminders).
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -88,4 +90,11 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0")
 
     implementation("androidx.multidex:multidex:2.0.1")
+
+    // JVM unit tests (K-06 Dart<->Kotlin fall-detector parity). Test-only:
+    // not packaged into the APK. Approved by Izuku 2026-11-16.
+    testImplementation("junit:junit:4.13.2")
+
+    // Desugared java.time for flutter_local_notifications' scheduling code.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

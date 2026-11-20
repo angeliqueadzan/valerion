@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
@@ -7,10 +6,13 @@ import '../../config/theme.dart';
 import '../../provider/auth_provider.dart';
 import '../../provider/emergency_provider.dart';
 import '../../provider/fall_guard_provider.dart';
+import '../../provider/medication_provider.dart';
 import '../../provider/silent_mode_provider.dart';
 import '../../service/api_service.dart';
 import '../../service/fall_alarm_service.dart';
 import '../../service/fall_guard_permissions.dart';
+import '../../service/fall_guard_service.dart';
+import '../../service/fall_sos_service.dart';
 import '../../service/fcm_service.dart';
 import '../../widget/neumorphic_widgets.dart';
 import 'hw_profile_screen.dart';
@@ -34,7 +36,6 @@ class HeartWarriorHomeScreen extends StatefulWidget {
 class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     with WidgetsBindingObserver {
   bool _sendingSos = false;
-  bool _fallSosSent = false;
 
   /// 0 = Beranda (SOS/Vale/Obat), 1 = Profil. Mirrors
   /// screen/guardian/dashboard_screen.dart's IndexedStack + bottom nav shape.
@@ -46,6 +47,10 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   /// HW exactly what to do instead of failing silently.
   bool _permBanner = false;
 
+  /// Android 14+: false when "Full-screen notifications" is not granted, so a
+  /// fall alert cannot wake the screen and CANCEL can never be reached.
+  bool _canWakeScreen = true;
+
   // Captured in initState so dispose() can detach the callback without touching
   // context. The provider lives at the app root and outlives this screen.
   late final FallGuardProvider _fallGuard;
@@ -55,7 +60,6 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _fallGuard = context.read<FallGuardProvider>();
-    _fallGuard.onCountdownExpired = _handleFallExpiry;
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final emergency = context.read<EmergencyProvider>();
@@ -70,13 +74,17 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
       // Re-registers on every open, not just first login — the token can
       // rotate; backend UPDATE is idempotent (docs/FCM_STATUS.md item 3).
       await FcmService(ApiService()).initialize();
+      // Pulls the Guardian-managed schedule and (re)schedules the local
+      // medication reminders — after FCM init, which is what prompts for
+      // the notification permission the reminders also need.
+      if (!mounted) return;
+      await context.read<MedicationProvider>().fetchSchedules();
     });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _fallGuard.onCountdownExpired = null;
     super.dispose();
   }
 
@@ -88,66 +96,29 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     if (state == AppLifecycleState.resumed) {
       _refreshPermissionBanner();
       context.read<EmergencyProvider>().loadPendingSos();
+      // Picks up medications the Guardian added while the app was away.
+      context.read<MedicationProvider>().fetchSchedules();
     }
   }
 
   Future<void> _refreshPermissionBanner() async {
     final status = await checkFallGuardPermissions();
     if (!mounted) return;
-    setState(() => _permBanner = !status.fallGuardReady);
+    setState(() {
+      _permBanner = !status.fallGuardReady;
+      _canWakeScreen = status.canWakeScreen;
+    });
   }
 
   /// The FallGuard countdown reached 0 unacknowledged, or the HW tapped
   /// "KIRIM SOS SEKARANG". Dispatch the Red Alert SOS exactly once, then reset
   /// the FallGuard state machine. CLAUDE.md <fallguard>: "After countdown: send
   /// Red Alert FCM to Guardian + write to fall_events."
-  Future<void> _handleFallExpiry() async {
-    if (_fallSosSent) return;
-    _fallSosSent = true;
-    try {
-      await _sendSos(source: 'fall_detected');
-      if (mounted) _fallGuard.acknowledgeSosSent();
-    } finally {
-      _fallSosSent = false;
-    }
-  }
-
-  /// A fresh GPS fix can take a long time or never arrive (indoors, weak
-  /// signal) — without a time limit this hangs the SOS button forever on the
-  /// DARURAT path. 10s ceiling, then fall back to the last known fix; if
-  /// even that is unavailable, return null lat/lng rather than a (0,0)
-  /// placeholder that would misrepresent the patient's position to the
-  /// Guardian (see reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md,
-  /// item B3 — the backend now accepts and honestly stores a GPS-less SOS).
-  Future<({double? lat, double? lng, double? acc})> _currentPosition() async {
-    try {
-      final perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        await Geolocator.requestPermission();
-      }
-      final p = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 10),
-      );
-      return (lat: p.latitude, lng: p.longitude, acc: p.accuracy);
-    } catch (_) {
-      try {
-        final last = await Geolocator.getLastKnownPosition();
-        if (last != null) {
-          return (lat: last.latitude, lng: last.longitude, acc: last.accuracy);
-        }
-      } catch (_) {
-        // Fall through — no fix available at all.
-      }
-      return (lat: null, lng: null, acc: null);
-    }
-  }
-
   Future<bool> _sendSos(
       {String source = 'sos_manual', String? subtitle}) async {
     if (_sendingSos) return false;
     setState(() => _sendingSos = true);
-    final pos = await _currentPosition();
+    final pos = await currentPosition();
     final delivered = await context.read<EmergencyProvider>().triggerSOS(
           pos.lat,
           pos.lng,
@@ -186,7 +157,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   /// GEJALA/Yellow Alert confirmation step (CLAUDE.md L6: confirmation
   /// before any alert is raised, never auto-raised). No countdown/
   /// auto-escalation here unlike SOS — this is deliberately calm, not
-  /// urgent. Shared by both trigger paths (FR-18 requires both): voice
+  /// urgent. Shared by both trigger paths (FR-07 requires both): voice
   /// (Vale Voice GEJALA classification, [symptoms] = raw transcript) and
   /// the manual button (fixed [symptoms] label, no transcript to quote).
   Future<void> _confirmAndSendYellowAlert(String symptoms,
@@ -216,7 +187,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     );
     if (proceed != true) return;
 
-    final pos = await _currentPosition();
+    final pos = await currentPosition();
     final delivered = await context.read<EmergencyProvider>().triggerYellowAlert(
           pos.lat,
           pos.lng,
@@ -250,6 +221,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   /// sensors revoked). Points to Settings; dismissing only hides it until
   /// the next resume-check finds permissions still missing.
   Widget _permissionBanner() {
+    final wakeIssue = !_canWakeScreen;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
@@ -263,15 +235,21 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
           Icon(Icons.warning_amber_rounded,
               color: Colors.orange.shade800, size: 32),
           const SizedBox(width: 12),
-          const Expanded(
+          Expanded(
             child: Text(
-              'Izin lokasi/sensor belum lengkap — deteksi jatuh berjalan terbatas.',
-              style: TextStyle(fontSize: 14, color: ValerionTheme.darkText),
+              wakeIssue
+                  ? 'Notifikasi layar penuh belum aktif — peringatan jatuh tidak bisa membangunkan layar.'
+                  : 'Izin lokasi/sensor belum lengkap — deteksi jatuh berjalan terbatas.',
+              style: const TextStyle(fontSize: 14, color: ValerionTheme.darkText),
             ),
           ),
           TextButton(
             onPressed: () async {
-              await openAppSettings();
+              if (wakeIssue) {
+                await FallGuardService().openFullScreenIntentSettings();
+              } else {
+                await openAppSettings();
+              }
             },
             child: const Text('PENGATURAN'),
           ),
@@ -357,19 +335,6 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
   @override
   Widget build(BuildContext context) {
     final silent = context.watch<SilentModeProvider>();
-    final fall = context.watch<FallGuardProvider>();
-
-    // FallGuard countdown overlay takes over the screen while a fall is suspected.
-    if (fall.fallSuspected) {
-      return _FallCountdownOverlay(
-        countdown: fall.countdown,
-        sosDispatched: fall.sosDispatched,
-        onCancel: () => context.read<FallGuardProvider>().cancelCountdown(),
-        // Same path as an unacknowledged countdown expiry; _handleFallExpiry's
-        // guard + the provider's _sosDispatched flag prevent a double send.
-        onSendNow: _handleFallExpiry,
-      );
-    }
 
     return Scaffold(
       backgroundColor: ValerionTheme.softWhite,
@@ -407,7 +372,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
             child: Column(
               children: [
-                if (_permBanner) _permissionBanner(),
+                if (_permBanner || !_canWakeScreen) _permissionBanner(),
                 if (context.watch<EmergencyProvider>().hasPendingSos)
                   _pendingSosBanner(),
                 Expanded(
@@ -508,7 +473,7 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
                   ],
                 ),
                 const SizedBox(height: 16),
-                // Separate row, not squeezed into the one above — FR-18
+                // Separate row, not squeezed into the one above — FR-07
                 // requires a manual Yellow Alert button in addition to the
                 // voice path; adding a 3rd column there would shrink all
                 // three buttons below the NFR-04 touch-target comfort zone.
@@ -559,24 +524,25 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
       color: ValerionTheme.white,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Selamat Datang',
-                  style: TextStyle(
-                      fontSize: 16, color: ValerionTheme.mutedText)),
-              Text('Halo',
-                  style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                      color: ValerionTheme.darkText)),
-            ],
-          ),
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
+              const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Selamat Datang',
+                      style: TextStyle(
+                          fontSize: 16, color: ValerionTheme.mutedText)),
+                  Text('Halo',
+                      style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                          color: ValerionTheme.darkText)),
+                ],
+              ),
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -598,17 +564,32 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
                   ],
                 ),
               ),
-              IconButton(
-                iconSize: 28,
-                color: ValerionTheme.refTeal,
-                tooltip: silent.isSilentMode
-                    ? 'Mode Senyap aktif'
-                    : 'Mode Senyap nonaktif',
-                icon: Icon(
-                    silent.isSilentMode ? Icons.volume_off : Icons.volume_up),
-                onPressed: () => context.read<SilentModeProvider>().toggle(),
-              ),
             ],
+          ),
+          // FR-25: a label, not just a speaker icon — an elderly user must be
+          // able to read whether the mode is on. Lives in the header so it
+          // stays one tap away; it is never hidden in a Settings screen.
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              icon: Icon(
+                silent.isSilentMode ? Icons.volume_off : Icons.volume_up,
+                size: 24,
+              ),
+              label: Text(
+                silent.isSilentMode ? 'Mode Senyap: AKTIF' : 'Mode Senyap: mati',
+                style: const TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              style: TextButton.styleFrom(
+                foregroundColor: silent.isSilentMode
+                    ? ValerionTheme.sageGreen
+                    : ValerionTheme.mutedText,
+                minimumSize: const Size(48, 48),
+              ),
+              onPressed: () =>
+                  context.read<SilentModeProvider>().toggle(),
+            ),
           ),
         ],
       ),
@@ -849,110 +830,3 @@ class _CountdownDialogState extends State<_CountdownDialog> {
   }
 }
 
-/// Full-screen FallGuard countdown. The loud alarm + vibration start with
-/// the overlay and stop when it leaves (cancel / send-now / SOS dispatched),
-/// firing regardless of Silent Mode via the ALARM audio stream.
-class _FallCountdownOverlay extends StatefulWidget {
-  final int countdown;
-  final bool sosDispatched;
-  final VoidCallback onCancel;
-  final Future<void> Function() onSendNow;
-
-  const _FallCountdownOverlay({
-    required this.countdown,
-    required this.sosDispatched,
-    required this.onCancel,
-    required this.onSendNow,
-  });
-
-  @override
-  State<_FallCountdownOverlay> createState() => _FallCountdownOverlayState();
-}
-
-class _FallCountdownOverlayState extends State<_FallCountdownOverlay> {
-  @override
-  void initState() {
-    super.initState();
-    FallAlarmService.start();
-  }
-
-  @override
-  void dispose() {
-    FallAlarmService.stop();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: ValerionTheme.coralRed,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.warning_amber_rounded,
-                  color: Colors.white, size: 96),
-              const SizedBox(height: 16),
-              const Text('TERDETEKSI JATUH',
-                  style: TextStyle(
-                      fontSize: 34,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white)),
-              const SizedBox(height: 8),
-              Text(
-                  widget.sosDispatched
-                      ? 'Mengirim SOS ke Guardian...'
-                      : 'Mengirim SOS dalam ${widget.countdown} detik',
-                  style: const TextStyle(fontSize: 22, color: Colors.white)),
-              const SizedBox(height: 40),
-              // Once sosDispatched flips true, the SOS can no longer be
-              // stopped (FallGuardProvider.cancelCountdown no-ops by then —
-              // see F2, reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md).
-              // Disabled here instead of hidden so the HW sees *why* nothing
-              // happens if they still tap it, rather than a dead control.
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: widget.sosDispatched ? null : widget.onCancel,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    disabledBackgroundColor:
-                        Colors.white.withValues(alpha: 0.4),
-                    foregroundColor: ValerionTheme.coralRed,
-                    disabledForegroundColor:
-                        ValerionTheme.coralRed.withValues(alpha: 0.6),
-                    padding: const EdgeInsets.symmetric(vertical: 20),
-                  ),
-                  child: Text(
-                      widget.sosDispatched
-                          ? 'SOS SEDANG TERKIRIM'
-                          : 'SAYA BAIK-BAIK SAJA',
-                      style: const TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.bold)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: widget.sosDispatched ? null : widget.onSendNow,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    disabledForegroundColor:
-                        Colors.white.withValues(alpha: 0.5),
-                    side: const BorderSide(color: Colors.white),
-                    padding: const EdgeInsets.symmetric(vertical: 20),
-                  ),
-                  child: const Text('KIRIM SOS SEKARANG',
-                      style: TextStyle(fontSize: 20)),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}

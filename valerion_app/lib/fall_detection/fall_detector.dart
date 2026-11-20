@@ -19,6 +19,14 @@ const defaultImpactThresholdG = 2.5;
 const defaultStillnessThresholdG = 0.3;
 const defaultGyroConfirmThresholdRadPerSec = 1.5;
 
+/// Fixed sensor sampling rate (decision D2, 2026-11-15). One rate for every
+/// source and every hour of the day: an impact peak lasts tens of
+/// milliseconds, so a slower rate makes sensitivity depend on which source
+/// or hour was active. Must equal RATE_US (20 000 µs) in FallGuardService.kt.
+const defaultSamplingHz = 50;
+const defaultSamplingPeriod =
+    Duration(microseconds: 1000000 ~/ defaultSamplingHz);
+
 /// Standard gravity used to normalize accelerometer readings to G.
 const earthGravity = 9.80665;
 

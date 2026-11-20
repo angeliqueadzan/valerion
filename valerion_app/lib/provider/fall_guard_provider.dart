@@ -6,6 +6,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 import '../config/api_config.dart';
 import '../fall_detection/fall_detector.dart' as fd;
 import '../service/api_service.dart';
+import '../service/fall_alarm_service.dart';
 import '../service/fall_guard_service.dart';
 
 /// Which sensor source is currently driving fall detection.
@@ -19,7 +20,7 @@ enum _AccelSource { native, fallback }
 ///   - stillness: |M-1| <= 0.3 G sustained for 10 s -> probable fall
 ///   - gyro gate (Bab 4): angular velocity >= 1.5 rad/s at impact
 ///   - then: 15 s countdown with a CANCEL button; on unacknowledged expiry the
-///     UI (via [onCountdownExpired]) sends the Red Alert SOS, which writes
+///     provider calls [sendSos], which sends the Red Alert SOS and writes
 ///     fall_events server-side.
 ///
 /// Sensor input comes from the native Android Foreground Service
@@ -59,8 +60,8 @@ class FallGuardProvider extends ChangeNotifier {
 
   final double _impactThresholdG;
 
-  // Watchdog tuning. 4s stale window >> the native worst-case ~200ms night
-  // cadence; 8s boot grace covers Android foreground-service start latency.
+  // Watchdog tuning. 4s stale window >> the native 20 ms cadence (fixed
+  // 50 Hz, D2); 8s boot grace covers Android foreground-service start latency.
   static const Duration _watchdogPeriod = Duration(seconds: 3);
   static const Duration _nativeStaleAfter = Duration(seconds: 4);
   static const Duration _nativeBootGrace = Duration(seconds: 8);
@@ -91,9 +92,15 @@ class FallGuardProvider extends ChangeNotifier {
   double _gyroX = 0, _gyroY = 0, _gyroZ = 0;
   DateTime? _lastRotationRateAt;
 
-  /// Fired once when the 15 s countdown reaches 0 without the HW acknowledging.
-  /// The home screen sets this to auto-send the Red Alert SOS.
-  Future<void> Function()? onCountdownExpired;
+  /// Sends the Red Alert SOS. Injected once at app start (main.dart) because
+  /// the countdown can expire while no screen is mounted — the global overlay
+  /// and this provider outlive any single route.
+  Future<bool> Function()? sendSos;
+
+  /// Starts the GPS acquisition when a countdown begins, so the 15 s countdown
+  /// doubles as the fix window and [sendSos] does not spend the NFR-02 budget
+  /// waiting for one. Fire-and-forget; injected at app start next to [sendSos].
+  void Function()? startSosPrefetch;
   bool _sosDispatched = false;
 
   bool get monitoring => _monitoring;
@@ -151,7 +158,33 @@ class FallGuardProvider extends ChangeNotifier {
     }
 
     _subscribeNative();
+    _logSessionParameters();
     _watchdog = Timer.periodic(_watchdogPeriod, (_) => _tickWatchdog());
+    unawaited(_adoptNativeFallIfAny());
+  }
+
+  /// One line per monitoring session (and per source switch) with every
+  /// parameter the Dart detector runs under, so a Bab 4 trial can be tied to
+  /// its exact configuration. Values come from the fields actually used
+  /// below, never retyped. No patient data.
+  void _logSessionParameters() {
+    debugPrint('[FallGuard] detector=dart source=${_activeSource.name}'
+        ' sampling=${fd.defaultSamplingHz}Hz'
+        ' impact=${_impactThresholdG}G'
+        ' stillness=${stillnessThresholdG}G/${stillnessDuration.inSeconds}s'
+        ' gyro=${gyroConfirmThresholdRadPerSec}rad/s gyroGate=$enableGyroGate'
+        ' settle=${_postImpactSettleGrace.inMilliseconds}ms'
+        ' countdown=${countdownSeconds}s');
+  }
+
+  /// D9: the native service may have detected a fall while this process was
+  /// dead and still be counting down. Take over so the overlay + cancel button
+  /// appear; native stops without sending, so no duplicate SOS.
+  Future<void> _adoptNativeFallIfAny() async {
+    final adopted = await _native.adoptNativeFall();
+    if (adopted == null || !_monitoring || _fallSuspected) return;
+    _suspectedAt = adopted.detectedAt;
+    _beginCountdown(seconds: adopted.remainingSeconds);
   }
 
   void _subscribeNative() {
@@ -194,8 +227,14 @@ class FallGuardProvider extends ChangeNotifier {
     debugPrint('[FallGuard DEBUG] demoted native -> sensors_plus fallback '
         '(native stream errored/went silent)');
     _activeSource = _AccelSource.fallback;
-    _accelSub ??= accelerometerEventStream().listen(_onAccel);
-    _gyroSub ??= gyroscopeEventStream().listen(_onGyro);
+    // Explicit 50 Hz (D2): sensors_plus defaults to 200 ms = 5 Hz, which
+    // would silently reintroduce the low-rate path D2 removed from native.
+    _accelSub ??=
+        accelerometerEventStream(samplingPeriod: fd.defaultSamplingPeriod)
+            .listen(_onAccel);
+    _gyroSub ??= gyroscopeEventStream(samplingPeriod: fd.defaultSamplingPeriod)
+        .listen(_onGyro);
+    _logSessionParameters();
     _resetImpact(); // don't let a half-observed window finish across a switch
     // _nativeSub stays open (native gyro samples may still arrive), but
     // _processGyroSample's source guard below drops them while fallback is
@@ -221,9 +260,11 @@ class FallGuardProvider extends ChangeNotifier {
     _fallSuspected = false;
     _sosDispatched = false;
     _lastNativeSampleAt = null;
+    unawaited(FallAlarmService.stop());
     try {
       await _native.stopService();
     } catch (_) {}
+    unawaited(_native.dismissFallAlert());
     notifyListeners();
   }
 
@@ -318,11 +359,28 @@ class FallGuardProvider extends ChangeNotifier {
     _stillnessTimer?.cancel();
   }
 
-  void _beginCountdown() {
+  void _beginCountdown({int seconds = countdownSeconds}) {
+    // Sensor/timer callbacks can race; a second entry would restart the alarm
+    // and reset the countdown mid-flight.
+    if (_fallSuspected) return;
     _fallSuspected = true;
-    _countdown = countdownSeconds;
+    _countdown = seconds; // < countdownSeconds only when adopting a native one (D9)
     _sosDispatched = false;
+
+    // NFR-02: the fix starts now, not when the SOS is sent. Nothing waits on
+    // it here; sendSos caps its own wait at ~1 s.
+    startSosPrefetch?.call();
     notifyListeners();
+
+    // Wakes the screen / shows over the lock screen (see
+    // reports-history/bugs/kritis/fallguard-overlay-tidak-muncul-layar-mati.md)
+    // — without this the countdown overlay is invisible whenever the screen is
+    // off, so CANCEL can never actually be tapped.
+    unawaited(_native.showFallAlert());
+
+    // Started here, not in the overlay widget: the widget is not built while
+    // the app is backgrounded, but the alarm must still sound then.
+    unawaited(FallAlarmService.start());
 
     _countdownTimer?.cancel();
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
@@ -335,18 +393,26 @@ class FallGuardProvider extends ChangeNotifier {
     });
   }
 
-  /// Countdown elapsed without CANCEL or SEND-NOW. Ask the UI to dispatch the
-  /// Red Alert SOS, exactly once. [_fallSuspected] stays true until the UI
-  /// calls [acknowledgeSosSent].
-  Future<void> _fireExpirySos() async {
+  /// Countdown elapsed without CANCEL. Asks the injected [sendSos] to dispatch
+  /// the Red Alert SOS exactly once, then resets state. Runs even when no UI is
+  /// mounted, so the alert is never lost to an unmounted route.
+  Future<void> sendNow() async {
     if (_sosDispatched) return;
     _sosDispatched = true;
+    // NFR-02 measurement marker (K-09): t0 = the moment the fall is
+    // confirmed and the SOS starts going out. Parsed by
+    // tools/nfr02_latency.dart. Device wall clock, no patient data.
+    debugPrint('[NFR02] t0_sos_confirmed '
+        'epoch_ms=${DateTime.now().millisecondsSinceEpoch} detector=dart');
+    notifyListeners();
     try {
-      await onCountdownExpired?.call();
-    } catch (_) {
-      // A UI-side failure must not crash the monitor.
+      await sendSos?.call();
+    } finally {
+      acknowledgeSosSent();
     }
   }
+
+  Future<void> _fireExpirySos() => sendNow();
 
   /// HW pressed "SAYA BAIK-BAIK SAJA" before the countdown expired. Logs the
   /// dismissed detection for the Guardian activity feed (migration 008) and
@@ -365,6 +431,8 @@ class FallGuardProvider extends ChangeNotifier {
     _fallSuspected = false;
     _resetImpact();
     notifyListeners();
+    unawaited(FallAlarmService.stop());
+    unawaited(_native.dismissFallAlert());
 
     try {
       await _api.post('/emergency/fall-cancelled', {
@@ -384,6 +452,8 @@ class FallGuardProvider extends ChangeNotifier {
     _fallSuspected = false;
     _resetImpact();
     notifyListeners();
+    unawaited(FallAlarmService.stop());
+    unawaited(_native.dismissFallAlert());
   }
 
   @override
@@ -394,7 +464,8 @@ class FallGuardProvider extends ChangeNotifier {
     _gyroSub?.cancel();
     _stillnessTimer?.cancel();
     _countdownTimer?.cancel();
-    onCountdownExpired = null;
+    sendSos = null;
+    startSosPrefetch = null;
     super.dispose();
   }
 }

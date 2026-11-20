@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  FR-17 home-screen SOS widget. One tappable region, no secondary controls —
+  FR-06 home-screen SOS widget. One tappable region, no secondary controls —
   deliberately minimal so it stays usable for a user losing fine motor
-  control (the scenario FR-17 names explicitly). RemoteViews only supports a
+  control (the scenario FR-06 names explicitly). RemoteViews only supports a
   limited view set (no custom widgets, no Flutter), hence plain TextView.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"

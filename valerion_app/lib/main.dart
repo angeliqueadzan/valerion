@@ -18,9 +18,14 @@ import 'screen/auth/role_selection_screen.dart';
 import 'screen/guardian/dashboard_screen.dart';
 import 'screen/guardian/guardian_pairing_screen.dart';
 import 'screen/guardian/hw_health_form_screen.dart';
+import 'screen/heart_warrior/fall_countdown_overlay.dart';
 import 'screen/heart_warrior/home_screen.dart';
 import 'screen/heart_warrior/pairing_code_screen.dart';
+import 'service/api_service.dart';
 import 'service/fcm_service.dart';
+import 'service/firebase_auth_service.dart';
+import 'service/fall_sos_service.dart';
+import 'service/medication_reminder_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -32,42 +37,111 @@ Future<void> main() async {
   final auth = AuthProvider();
   final silent = SilentModeProvider();
   final fallGuard = FallGuardProvider();
+  final emergency = EmergencyProvider();
   await auth.bootstrap();
   await silent.load();
+  // Silent Mode mutes medication reminder tones; keep already-scheduled
+  // reminders in step whenever the HW toggles it.
+  await MedicationReminderService.setSilent(silent.isSilentMode);
+  silent.addListener(
+      () => MedicationReminderService.setSilent(silent.isSilentMode));
   auth.bindFallGuardStop(fallGuard.stop);
+  // K-07: a 401 first tries a silent refresh (Firebase ID token -> new JWT)
+  // and re-sends the request. Only when that refresh is definitively
+  // rejected does the user drop back to LoginScreen via _AppRoot's
+  // auth.isLoggedIn gate — see ApiService.onRefreshToken / onUnauthorized.
+  ApiService.onRefreshToken =
+      () => auth.refreshSession(FirebaseAuthService().idTokenForRefresh);
+  // K-07 B3: explain the drop to the login form. Without a reason the patient
+  // only sees the OTP screen reappear and stops trusting the app.
+  ApiService.onUnauthorized = () => auth.logout(
+        reason: 'Sesi Anda berakhir karena tidak dapat diperbarui. '
+            'Masuk kembali agar FallGuard tetap aktif memantau Anda.',
+      );
 
-  runApp(ValerionApp(auth: auth, silent: silent, fallGuard: fallGuard));
-}
-
-class ValerionApp extends StatelessWidget {
-  final AuthProvider auth;
-  final SilentModeProvider silent;
-  final FallGuardProvider fallGuard;
-  const ValerionApp(
-      {super.key,
-      required this.auth,
-      required this.silent,
-      required this.fallGuard});
-
-  @override
-  Widget build(BuildContext context) {
-    return MultiProvider(
+  // Every provider sits ABOVE MaterialApp: the global FallGuard overlay lives
+  // in MaterialApp.builder and must be able to read FallGuardProvider before
+  // any route (including LoginScreen) is mounted.
+  runApp(
+    MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: auth),
         ChangeNotifierProvider.value(value: silent),
-        ChangeNotifierProvider(create: (_) => EmergencyProvider()),
+        ChangeNotifierProvider.value(value: emergency),
         ChangeNotifierProvider(create: (_) => MedicationProvider()),
         ChangeNotifierProvider(create: (_) => GuardianProvider()),
         ChangeNotifierProvider.value(value: fallGuard),
       ],
-      child: MaterialApp(
-        title: 'Valerion',
-        debugShowCheckedModeBanner: false,
-        theme: ValerionTheme.theme,
-        home: const _AppRoot(),
-      ),
+      child: const ValerionApp(),
+    ),
+  );
+}
+
+class ValerionApp extends StatelessWidget {
+  const ValerionApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Valerion',
+      debugShowCheckedModeBanner: false,
+      theme: ValerionTheme.theme,
+      builder: (context, child) {
+        final fall = context.watch<FallGuardProvider>();
+        return Stack(
+          children: [
+            child ?? const SizedBox.shrink(),
+            if (fall.fallSuspected)
+              Positioned.fill(
+                child: FallCountdownOverlay(
+                  countdown: fall.countdown,
+                  sosDispatched: fall.sosDispatched,
+                  onCancel: () =>
+                      context.read<FallGuardProvider>().cancelCountdown(),
+                  onSendNow: () => context.read<FallGuardProvider>().sendNow(),
+                ),
+              ),
+          ],
+        );
+      },
+      home: const _FallGuardSosBinder(child: _AppRoot()),
     );
   }
+}
+
+/// Injects the SOS dispatch into FallGuardProvider once, at app root. The
+/// provider outlives every route, so a countdown that expires while the app is
+/// backgrounded (or on a non-home route) still sends the Red Alert.
+class _FallGuardSosBinder extends StatefulWidget {
+  final Widget child;
+  const _FallGuardSosBinder({required this.child});
+
+  @override
+  State<_FallGuardSosBinder> createState() => _FallGuardSosBinderState();
+}
+
+class _FallGuardSosBinderState extends State<_FallGuardSosBinder> {
+  late final FallGuardProvider _fallGuard;
+  late final EmergencyProvider _emergency;
+
+  @override
+  void initState() {
+    super.initState();
+    _fallGuard = context.read<FallGuardProvider>();
+    _emergency = context.read<EmergencyProvider>();
+    _fallGuard.sendSos = () => sendFallSos(_emergency);
+    _fallGuard.startSosPrefetch = sosPositionPrefetch.start;
+  }
+
+  @override
+  void dispose() {
+    _fallGuard.sendSos = null;
+    _fallGuard.startSosPrefetch = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _AppRoot extends StatelessWidget {
@@ -86,7 +160,65 @@ class _AppRoot extends StatelessWidget {
     if (!auth.hasRole) return const RoleSelectionScreen();
 
     final isHW = auth.user?.isHeartWarrior ?? false;
-    return _RoleFlow(key: ValueKey('flow-${auth.user?.id}-${auth.user?.role}'), isHeartWarrior: isHW);
+    return ValueListenableBuilder<bool>(
+      valueListenable: ApiService.sessionDegraded,
+      builder: (context, degraded, _) => Column(
+        children: [
+          // Only while signed in: a degraded session means the token the
+          // native SOS uses may be dead, so the warning must outlive any
+          // screen change and cannot be dismissed (K-07 B1).
+          if (degraded) const _SessionDegradedBanner(),
+          Expanded(
+            // The banner consumes the status-bar inset itself; letting the
+            // Scaffold below re-apply it leaves a dead strip beneath the strip.
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: degraded,
+              child: _RoleFlow(
+                key: ValueKey('flow-${auth.user?.id}-${auth.user?.role}'),
+                isHeartWarrior: isHW,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Non-dismissable strip shown when the silent refresh has failed repeatedly.
+///
+/// A SnackBar or dialog would disappear or block the elderly UI; a persistent
+/// strip states the risk once, at the top, without stealing a tap. It is
+/// cleared by the next successful refresh or by a fresh login, not by the user.
+class _SessionDegradedBanner extends StatelessWidget {
+  const _SessionDegradedBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: ValerionTheme.coralRedDark,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              const Icon(Icons.wifi_off, color: Colors.white, size: 24),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Text(
+                  'Koneksi tidak stabil. Sesi belum diperbarui — '
+                  'sambungkan internet agar FallGuard dan SOS tetap aman.',
+                  style:
+                      TextStyle(color: Colors.white, fontSize: 15, height: 1.35),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

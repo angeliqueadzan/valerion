@@ -13,96 +13,17 @@
 ///   so each maximal run of one label is one evaluated episode.
 /// - Stillness window mirrors the app: 10 s after impact in sample time.
 ///
+/// CLI only: arguments, threshold grid, table. Parsing and replay live in
+/// lib/fall_detection/fall_trace.dart (shared with the K-06 parity test).
+///
 /// No Flutter imports — plain `dart run`.
 library;
 
 import 'dart:io';
 
 import 'package:valerion_app/fall_detection/fall_detector.dart' as fd;
+import 'package:valerion_app/fall_detection/fall_trace.dart';
 
-const stillnessWindowMs = 10000;
-
-class Sample {
-  final int t;
-  final double ax, ay, az;
-  final double? gx, gy, gz;
-  Sample(this.t, this.ax, this.ay, this.az, this.gx, this.gy, this.gz);
-}
-
-/// One maximal run of rows sharing a label.
-class Episode {
-  final String label;
-  final List<Sample> samples;
-  Episode(this.label, this.samples);
-}
-
-double? _num(String s) {
-  s = s.trim();
-  if (s.isEmpty) return null;
-  return double.tryParse(s);
-}
-
-List<Episode> loadCsv(String path) {
-  final lines = File(path).readAsLinesSync();
-  if (lines.isEmpty) throw 'empty CSV: $path';
-  final header = lines.first.split(',').map((e) => e.trim()).toList();
-  const want = [
-    'timestamp_ms',
-    'ax',
-    'ay',
-    'az',
-    'gx',
-    'gy',
-    'gz',
-    'label'
-  ];
-  for (var i = 0; i < want.length; i++) {
-    if (i >= header.length || header[i] != want[i]) {
-      throw 'bad header — expected ${want.join(",")}';
-    }
-  }
-  final episodes = <Episode>[];
-  for (final line in lines.skip(1)) {
-    if (line.trim().isEmpty) continue;
-    final c = line.split(',');
-    if (c.length < 8) continue;
-    final t = int.tryParse(c[0].trim());
-    final ax = _num(c[1]);
-    final ay = _num(c[2]);
-    final az = _num(c[3]);
-    if (t == null || ax == null || ay == null || az == null) continue;
-    final s = Sample(t, ax, ay, az, _num(c[4]), _num(c[5]), _num(c[6]));
-    final label = c[7].trim().toLowerCase();
-    if (episodes.isEmpty || episodes.last.label != label) {
-      episodes.add(Episode(label, [s]));
-    } else {
-      episodes.last.samples.add(s);
-    }
-  }
-  return episodes;
-}
-
-/// Mirror of FallGuardProvider._processAccelSample in sample time:
-/// impact (M >= thr + gyro gate) followed by 10 s of stillness.
-bool predictFall(Episode ep, double impactThr, double gyroThr) {
-  int? impactAt;
-  for (final s in ep.samples) {
-    final m = fd.accelMagnitudeG(s.ax, s.ay, s.az);
-    if (impactAt == null) {
-      if (m >= impactThr &&
-          fd.gyroConfirmsImpact(s.gx, s.gy, s.gz, threshold: gyroThr)) {
-        impactAt = s.t;
-      }
-      continue;
-    }
-    if ((m - 1.0).abs() > fd.defaultStillnessThresholdG) {
-      impactAt = null; // movement cancels the suspicion, like the app
-      continue;
-    }
-    if (s.t - impactAt >= stillnessWindowMs) return true;
-  }
-  return false;
-}
 
 void main(List<String> args) {
   if (args.isEmpty || args.contains('-h') || args.contains('--help')) {
