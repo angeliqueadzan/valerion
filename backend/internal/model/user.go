@@ -30,6 +30,13 @@ type RegisterOrLoginRequest struct {
 	FirebaseUID     string `json:"firebase_uid"`
 }
 
+// RefreshRequest is the whole body of POST /auth/refresh. Identity and role
+// are NEVER taken from the request: the phone number comes from the verified
+// token's claim and the role from the database.
+type RefreshRequest struct {
+	FirebaseIDToken string `json:"firebase_id_token" binding:"required"`
+}
+
 type SelectRoleRequest struct {
 	Role string `json:"role" binding:"required,oneof=heart_warrior guardian"`
 }

@@ -21,22 +21,97 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
+// firebaseIDTokenVerifier is the one Firebase Admin capability Refresh needs.
+// Declared here, at the consumer, so tests can substitute a fake without a
+// Firebase project. *auth.Client satisfies it.
+type firebaseIDTokenVerifier interface {
+	VerifyIDToken(ctx context.Context, idToken string) (*auth.Token, error)
+}
+
+// Sentinel errors for Refresh; the handler maps them to HTTP statuses.
+var (
+	// ErrRefreshUnavailable: the backend runs without Firebase credentials
+	// (AUTH_DEV_BYPASS), so there is nothing to verify a refresh against.
+	ErrRefreshUnavailable = errors.New("refresh tidak tersedia dalam mode dev")
+	// ErrInvalidFirebaseToken: the Firebase ID token is missing, expired,
+	// revoked, malformed, or carries no phone number.
+	ErrInvalidFirebaseToken = errors.New("firebase id token tidak valid")
+	// ErrUserNotFound: the verified phone number has no Valerion account.
+	// Refresh never creates one — the client must do a normal login.
+	ErrUserNotFound = errors.New("user tidak ditemukan")
+)
+
 type AuthService struct {
-	pool          *pgxpool.Pool
-	firebaseAuth  *auth.Client // nil in dev mode
-	jwtSecret     []byte
-	jwtExpiry     time.Duration
-	encryptionKey string
+	pool         *pgxpool.Pool
+	firebaseAuth *auth.Client // nil in dev mode
+	// idTokenVerifier is firebaseAuth seen through the narrow interface, and
+	// stays a nil INTERFACE in dev mode. It must not be assigned a nil
+	// *auth.Client directly: a nil pointer inside an interface is != nil and
+	// would make dev mode look like Firebase is configured.
+	idTokenVerifier firebaseIDTokenVerifier
+	jwtSecret       []byte
+	jwtExpiry       time.Duration
+	encryptionKey   string
 }
 
 func NewAuthService(pool *pgxpool.Pool, firebaseAuth *auth.Client, jwtSecret string, jwtExpiryHours int, encryptionKey string) *AuthService {
-	return &AuthService{
+	s := &AuthService{
 		pool:          pool,
 		firebaseAuth:  firebaseAuth,
 		jwtSecret:     []byte(jwtSecret),
 		jwtExpiry:     time.Duration(jwtExpiryHours) * time.Hour,
 		encryptionKey: encryptionKey,
 	}
+	if firebaseAuth != nil {
+		s.idTokenVerifier = firebaseAuth
+	}
+	return s
+}
+
+// Refresh exchanges a still-valid Firebase ID token for a new Valerion session
+// JWT carrying the role stored in the database. The client calls it on a 401
+// so an elderly patient's session — and with it FallGuard — does not end
+// every 8 hours (decision D6, FR-26). NFR-06 is unchanged: the issued token
+// has the same lifetime and shape as one from RegisterOrLogin.
+//
+// It grants nothing RegisterOrLogin does not already grant for the same
+// Firebase ID token, and strictly less: it never creates a user and never
+// writes. Identity comes only from the VERIFIED token's phone_number claim —
+// nothing from the request body is trusted — and the role is read from the
+// database, so a refresh cannot change or escalate it.
+func (s *AuthService) Refresh(ctx context.Context, firebaseIDToken string) (*model.AuthResponse, error) {
+	if s.idTokenVerifier == nil {
+		return nil, ErrRefreshUnavailable
+	}
+	if firebaseIDToken == "" {
+		return nil, ErrInvalidFirebaseToken
+	}
+	tok, err := s.idTokenVerifier.VerifyIDToken(ctx, firebaseIDToken)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidFirebaseToken, err)
+	}
+	phone, _ := tok.Claims["phone_number"].(string)
+	if phone == "" {
+		return nil, fmt.Errorf("%w: tanpa nomor telepon", ErrInvalidFirebaseToken)
+	}
+
+	var u model.User
+	err = s.pool.QueryRow(ctx, `
+		SELECT id, phone_number, COALESCE(firebase_uid, ''), COALESCE(role, ''), COALESCE(fcm_token, ''), created_at
+		FROM users WHERE phone_number = $1`, phone,
+	).Scan(&u.ID, &u.PhoneNumber, &u.FirebaseUID, &u.Role, &u.FCMToken, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrUserNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("refresh: load user: %w", err)
+	}
+
+	token, err := s.issueToken(&u)
+	if err != nil {
+		return nil, err
+	}
+	return &model.AuthResponse{Token: token, User: u}, nil
 }
 
 // RegisterOrLogin verifies the caller's Firebase identity, upserts the users

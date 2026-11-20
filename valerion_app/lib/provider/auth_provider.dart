@@ -8,6 +8,7 @@ import '../config/api_config.dart';
 import '../model/user.dart';
 import '../service/api_service.dart';
 import '../service/fall_guard_service.dart';
+import '../service/medication_reminder_service.dart';
 
 /// Holds the authenticated session: the backend JWT + the [User] record.
 ///
@@ -24,6 +25,12 @@ class AuthProvider extends ChangeNotifier {
   User? _user;
   String? _token;
   bool _bootstrapped = false;
+
+  /// One-shot explanation of why the previous session ended, consumed by
+  /// [LoginScreen]. Held here instead of passed through a route argument
+  /// because logout is triggered from `ApiService` (static) and the router
+  /// only sees `isLoggedIn` flip.
+  String? _sessionEndedReason;
 
   /// Bound once at app startup (see main.dart) to [FallGuardProvider.stop].
   /// Kept as a plain callback rather than a direct FallGuardProvider
@@ -43,6 +50,18 @@ class AuthProvider extends ChangeNotifier {
   bool get hasRole => _user?.hasRole ?? false;
   bool get bootstrapped => _bootstrapped;
 
+  /// Why the last session ended, if it ended unexpectedly. Null after a normal
+  /// user-initiated logout or once [clearSessionEndedReason] has been called.
+  String? get sessionEndedReason => _sessionEndedReason;
+
+  /// Consumes the reason so it is shown exactly once — a stale banner after the
+  /// patient has read it is worse than none.
+  void clearSessionEndedReason() {
+    if (_sessionEndedReason == null) return;
+    _sessionEndedReason = null;
+    notifyListeners();
+  }
+
   /// Loads any persisted session on app start.
   Future<void> bootstrap() async {
     final prefs = await SharedPreferences.getInstance();
@@ -60,7 +79,7 @@ class AuthProvider extends ChangeNotifier {
       // Native store (credentialPrefs) also survives app restarts, but a
       // fresh install/data-clear plus a restored shared_preferences backup
       // could leave it empty while this does not — keep both in sync on
-      // every cold start, not just at login (FR-17 SOS Widget).
+      // every cold start, not just at login (FR-06 SOS Widget).
       unawaited(_nativeBridge.persistCredentials(
           authToken: _token!, baseUrl: ApiConfig.origin));
     }
@@ -96,7 +115,43 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> logout() async {
+  /// Silent session refresh (K-07 / decision D6), plugged into
+  /// [ApiService.onRefreshToken]. Exchanges a Firebase ID token for a new
+  /// backend JWT via POST /auth/refresh and applies it everywhere the old
+  /// one lived: memory, shared_preferences, and the native credential store
+  /// (so FallGuard's background posts and the native SOS use the new token).
+  ///
+  /// Follows the [ApiService.onRefreshToken] contract: returns the new JWT,
+  /// returns null when there is no session to refresh, and lets every error
+  /// propagate so ApiService can tell "rejected" from "transient".
+  ///
+  /// [firebaseIdToken] is injected rather than read from Firebase here, so
+  /// this provider does not depend on the Firebase SDK.
+  Future<String?> refreshSession(
+      Future<String?> Function() firebaseIdToken) async {
+    if (!isLoggedIn) return null;
+    final idToken = await firebaseIdToken();
+    if (idToken == null || idToken.isEmpty) return null;
+    final resp =
+        await _api.post('/auth/refresh', {'firebase_id_token': idToken});
+    final token = resp['token'] as String?;
+    if (token == null || token.isEmpty) return null;
+    await _apply(resp);
+    return token;
+  }
+
+  Future<void> logout({String? reason}) async {
+    // Guards against a thundering herd of concurrent 401s (e.g. several
+    // in-flight requests on an expired token) each triggering their own
+    // logout — without this, _stopFallGuard and the prefs writes below
+    // would run once per failed request instead of once.
+    if (!isLoggedIn) return;
+
+    // One-shot explanation for LoginScreen: dropping the patient back to the
+    // login form with no reason reads as "the app broke", and they stop using
+    // it. A session that ends is a safety event, not a cosmetic one (B3).
+    _sessionEndedReason = reason;
+
     // Stop FallGuard (native foreground service + location posts) before the
     // token it was started with goes away, so no post can fire afterwards
     // authenticated with a token this provider is about to discard.
@@ -105,6 +160,9 @@ class AuthProvider extends ChangeNotifier {
     } catch (_) {
       // Best-effort: a stop failure must not block clearing the session.
     }
+    // Medication reminders belong to this session's patient; the next login
+    // on this device must not inherit them.
+    unawaited(MedicationReminderService.cancelAll());
     _user = null;
     _token = null;
     ApiService.authToken = null;
@@ -115,6 +173,9 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> _apply(Map<String, dynamic> resp) async {
+    // A fresh session starts from a known-good state: a degradation banner
+    // left over from the previous session must not follow the patient here.
+    ApiService.clearSessionDegraded();
     final token = resp['token'] as String?;
     if (token != null && token.isNotEmpty) {
       _token = token;

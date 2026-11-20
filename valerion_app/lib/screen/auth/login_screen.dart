@@ -41,6 +41,30 @@ class _LoginScreenState extends State<LoginScreen> {
   Timer? _cooldownTimer;
   int _resendSeconds = 0;
 
+  /// True when the notice came from an ended session, so it is styled as an
+  /// explanation (larger, darker) rather than a quiet hint.
+  bool _noticeIsSessionEnd = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // A session that was ended by the app (expired and unrefreshable) leaves a
+    // one-shot reason in AuthProvider. Read it here because the router only
+    // sees `isLoggedIn` flip to false; without this the patient lands on an
+    // empty login form with no explanation (K-07 B3).
+    final auth = context.read<AuthProvider>();
+    final reason = auth.sessionEndedReason;
+    if (reason != null) {
+      _notice = reason;
+      _noticeIsSessionEnd = true;
+      // Consume after the first frame: notifying a listener during initState
+      // would rebuild the app root mid-mount.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) auth.clearSessionEndedReason();
+      });
+    }
+  }
+
   @override
   void dispose() {
     _cooldownTimer?.cancel();
@@ -88,6 +112,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _busy = true;
       _error = null;
       _notice = null;
+      _noticeIsSessionEnd = false;
     });
     try {
       await _auth.verifyPhoneNumber(
@@ -132,6 +157,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _busy = true;
       _error = null;
       _notice = null;
+      _noticeIsSessionEnd = false;
     });
     try {
       final idToken = await _auth.signInWithSmsCode(
@@ -157,6 +183,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _resendSeconds = 0;
       _error = null;
       _notice = null;
+      _noticeIsSessionEnd = false;
       _otpController.clear();
     });
   }
@@ -318,8 +345,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 16),
                   Text(_notice!,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          color: ValerionTheme.mutedText, fontSize: 13)),
+                      style: TextStyle(
+                          color: _noticeIsSessionEnd
+                              ? ValerionTheme.coralRedDark
+                              : ValerionTheme.mutedText,
+                          fontSize: _noticeIsSessionEnd ? 16 : 13,
+                          height: 1.4)),
                 ],
                 if (_error != null) ...[
                   const SizedBox(height: 16),

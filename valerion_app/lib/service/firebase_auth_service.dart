@@ -87,6 +87,32 @@ class FirebaseAuthService {
     return _auth.currentUser?.getIdToken(forceRefresh);
   }
 
+  /// Firebase error codes that mean the Firebase session itself is gone for
+  /// good — retrying cannot help, the user must sign in again.
+  static const _sessionGoneCodes = {
+    'user-token-expired',
+    'invalid-user-token',
+    'user-disabled',
+    'user-not-found',
+  };
+
+  /// Firebase ID token for the silent backend-session refresh (K-07).
+  ///
+  /// Returns null when there is definitively no Firebase session (signed
+  /// out, or revoked/disabled) — the caller then logs out. Any other failure
+  /// (typically no network) is rethrown so the caller treats it as
+  /// transient and does NOT log the patient out.
+  Future<String?> idTokenForRefresh() async {
+    final user = _auth.currentUser;
+    if (user == null) return null;
+    try {
+      return await user.getIdToken();
+    } on FirebaseAuthException catch (e) {
+      if (_sessionGoneCodes.contains(e.code)) return null;
+      rethrow;
+    }
+  }
+
   Future<void> signOut() => _auth.signOut();
 }
 
