@@ -130,7 +130,7 @@ func (s *PairingService) LinkGuardian(ctx context.Context, guardianUserID, code 
 		return nil, err
 	}
 
-	go s.notificationService.SendToUsers(context.Background(), []string{link.HeartWarriorUserID},
+	go s.notificationService.SendToUsers(context.Background(), []string{link.HeartWarriorUserID}, link.HeartWarriorID,
 		"Guardian Terhubung", "Guardian "+guardianName+" telah terhubung ke akun Anda",
 		map[string]string{"type": "guardian_linked"}, "high")
 
@@ -169,7 +169,7 @@ func (s *PairingService) UnlinkHeartWarrior(ctx context.Context, guardianUserID,
 		return err
 	}
 
-	go s.notificationService.SendToUsers(context.Background(), []string{hwUserID},
+	go s.notificationService.SendToUsers(context.Background(), []string{hwUserID}, "",
 		"Guardian Terputus", "Hubungan Anda dengan Guardian telah diputuskan",
 		map[string]string{"type": "guardian_unlinked"}, "high")
 
