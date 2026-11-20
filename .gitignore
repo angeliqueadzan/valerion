@@ -6,6 +6,8 @@ valerion_app/.flutter-plugins-dependencies
 valerion_app/build/
 valerion_app/android/build/
 valerion_app/android/.gradle/
+# Kotlin build metadata (compiler error logs written on every build)
+valerion_app/android/.kotlin/
 # Legacy GeneratedPluginRegistrant.java — Flutter tooling regenerates this on
 # every `pub get`/`analyze`/build regardless of deletion; MainActivity.kt uses
 # the modern Kotlin embedding and does not reference it.
