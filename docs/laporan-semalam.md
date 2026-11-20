@@ -167,3 +167,55 @@ terisi → ditekan sepenuhnya; dua kategori log terpisah).
 - Perilaku dedupe/rescue nyata di perangkat (retry dengan jaringan
   terputus-nyambung, flush antrean lintas restart) — **Not measured**; test
   dedupe backend baru menegakkan setelah 019 di-apply.
+
+---
+
+## Sesi lanjutan 2026-11-22 (8 langkah, satu commit per item)
+
+Hash awal sesi: `887ab44`. Total commit sesi ini: **8** (7 implementasi + 1
+dokumen; self-review item 8 adalah laporan, bukan commit).
+
+| Langkah | Commit | Isi | Verifikasi |
+|---|---|---|---|
+| 1 | `bf40295` | FR-16: counter TIDAK_DIKENAL pindah ke `VoiceSessionProvider` (di luar State sheet) — lintas sesi sheet; reset saat intent dikenal / saat eskalasi SOS; backend masih menerima `consecutive_unknown` | analyze bersih; test **130 pass + 1 skip**; 4 test provider baru (lintas sesi, reset dikenal, reset SOS, tanpa notify palsu). Wiring sheet-level diuji di tinggal provider + analyze (STT harness tidak ada) |
+| 2 | `13de026` | Badge unread di bottom nav (`GuardianNavBar` publik, pill >9 jadi 9+) + `GuardianNotificationProvider` single source of truth + refresh tab inbox/aktivitas saat dipilih (GlobalKey.refresh) | analyze bersih; test **138 pass + 1 skip**; 4 test nav (badge 0/3/9+/tap) + 4 test provider (parse feed, markRead, markAllRead, error) |
+| 3 | `380373d` | Tie-breaker deterministik lini masa: timestamp desc → type asc → id asc; `ActivityItem.ID` dari row id (medikasi: schedule id); `sort.SliceStable` | build/vet ok; `go test ./...` ok; 2 test DB baru **PASS** (tie id asc lintas 2 panggilan; sos sebelum yellow_alert pada timestamp sama) |
+| 4 | `8c1b0a4` | CORS: `*` → allowlist `CORS_ALLOWED_ORIGINS`; kosong = fallback dev loopback (localhost/127.0.0.1/::1/10.0.2.2, port bebas); preflight 204 dengan/tanpa ACAO; `Vary: Origin` | build/vet ok; 5 test CORS baru PASS; **klien native tak terpengaruh** (tak pernah kirim Origin; middleware tidak pernah memblokir request) |
+| 5 | `0f64cd8` | Baseline: fuzzy multi-kata per kata (greedy in-order, filler dilewati); sebelumnya multi-kata tak pernah bisa match fuzzy. Prompt v1 + SHA-256 pin **tidak disentuh**; keputusan-pending §3b: baseline lama wajib re-run | build/vet ok; test baseline **7 test PASS**. 4 iterasi fixture — semua kegagalan adalah fixture bertabrakan dengan perilaku satu-kata pra-eksisting (`saya`≈`dada`, `enak`≈`sesak`, `anak`≈`apa`) atau ekspektasi prioritas yang salah; bukan defect kode |
+| 6 | `941dbba` | Dokumentasi "Bulan" = rolling 30 hari (bukan bulan kalender) di `GetReport`, `ClinicalReportScreen`, dan revisi-naskah-ta.md §D — perilaku tidak berubah | build/vet ok; analyze bersih; test service ok |
+| 7 | `d52ee7a` | Desain S-1 (`docs/desain-s1-enkripsi-transkrip.md`): 3 kolom terdampak, pola 014, **urutan wajib downtime** (beda dari 019), dampak query/eval (cmd/eval tak terdampak — baca CSV), risiko rollback (ALTER destruktif, kunci tunggal), rekomendasi | dokumen; tidak ada kode/migrasi |
+| 8 | — (laporan) | Self-review `git diff 887ab44..HEAD` | Temuan di bawah |
+
+### Temuan self-review (dilaporkan apa adanya, tidak diperbaiki diam-diam)
+
+1. **Dua GET pada tiap pilih tab Notifikasi** (item 2): `_selectTab` memanggil
+   `_inboxKey.currentState?.refresh()` yang sudah memanggil
+   `provider.load()` **dan** `provider.load()` lagi di `_selectTab`. Fix
+   kandidat satu baris (buang salah satu). Keputusan sengaja tidak dieksekusi
+   di luar instruksi — tandai untuk item perbaikan berikutnya.
+2. **Duplikasi load saat dashboard dibuka**: initState dashboard dan initState
+   NotificationScreen sama-sama memanggil `provider.load()` (dua GET saat
+   pertama render). Idempotent dan kecil; kandidat: guard `loading`.
+3. **Perubahan kontrak halus (disengaja, item 1)**: POST /voice/process kini
+   mengirim hitungan lintas sesi — backend `ShowSOS` bisa true pada sesi
+   pertama setelah sesi sebelumnya meninggalkan counter 1. Selaras dengan
+   FR-16, tapi berarti respons backend berubah dibanding perilaku lama.
+4. **`catch (_) {}` pada PATCH mark-read** dipertahankan dari kode lama
+   (audit M-3 sudah mendokumentasikannya); kini berada di provider dengan
+   komentar, bukan hilang.
+5. Tidak ada test yang dilemahkan, tidak ada error baru yang ditelan diam-diam
+   (semua `catch` baru membawa log atau komentar semantik), tidak ada file di
+   luar lingkup tiap item, dan ketiga file detektor yang dilarang **tidak
+   tersentuh** (terverifikasi dari daftar file diff).
+
+### Butuh perangkat (Not measured)
+
+Perilaku badge/refresh nyata di perangkat; eskalasi FR-16 lintas sesi pada
+STT asli; konsumsi CPU/ukuran setelah enkripsi S-1 (masih desain); load test
+k6 masih belum pernah dijalankan.
+
+### Butuh keputusan Izuku
+
+- Fix satu baris temuan #1 (double GET) — atau biarkan.
+- Penomoran migrasi S-1: rekomendasi 020 (lihat dokumen desain).
+- Re-run baseline Bab 4 setelah item 5 (keputusan-pending §3b).
