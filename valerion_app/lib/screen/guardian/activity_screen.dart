@@ -12,10 +12,13 @@ class ActivityScreen extends StatefulWidget {
   const ActivityScreen({super.key, required this.heartWarriorId});
 
   @override
-  State<ActivityScreen> createState() => _ActivityScreenState();
+  ActivityScreenState createState() => ActivityScreenState();
 }
 
-class _ActivityScreenState extends State<ActivityScreen> {
+/// Public so the dashboard can trigger a refresh when the tab is selected
+/// (item 2: the IndexedStack keeps tabs alive, so their data would otherwise
+/// go stale for the whole dashboard lifetime).
+class ActivityScreenState extends State<ActivityScreen> {
   final _api = ApiService();
   String _period = 'today';
   bool _loading = true;
@@ -43,6 +46,9 @@ class _ActivityScreenState extends State<ActivityScreen> {
       _load();
     }
   }
+
+  /// Reloads the log for the currently selected period + HW (item 2).
+  Future<void> refresh() => _load();
 
   Future<void> _load() async {
     setState(() {

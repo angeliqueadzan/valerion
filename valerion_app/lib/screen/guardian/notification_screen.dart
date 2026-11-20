@@ -1,95 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../model/guardian_notification.dart';
-import '../../service/api_service.dart';
+import '../../provider/guardian_notification_provider.dart';
 import '../../widget/neumorphic_widgets.dart';
 
 class NotificationScreen extends StatefulWidget {
   const NotificationScreen({super.key});
 
   @override
-  State<NotificationScreen> createState() => _NotificationScreenState();
+  NotificationScreenState createState() => NotificationScreenState();
 }
 
-class _NotificationScreenState extends State<NotificationScreen> {
-  final _api = ApiService();
-  bool _loading = true;
-  String? _error;
-  List<GuardianNotification> _notifications = [];
-  List<DerivedMissedDose> _derived = [];
-
-  /// Unread count comes from the server and counts stored events only (FR-08).
-  /// Derived missed doses must never hold the badge above zero.
-  int _unreadCount = 0;
+/// Public so the dashboard can trigger a refresh when the tab is selected
+/// (item 2: the IndexedStack keeps tabs alive, so their data would otherwise
+/// go stale for the whole dashboard lifetime).
+class NotificationScreenState extends State<NotificationScreen> {
+  /// Reloads via GuardianNotificationProvider.load() — the single source of
+  /// truth shared with the dashboard's unread badge.
+  Future<void> refresh() => context.read<GuardianNotificationProvider>().load();
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<GuardianNotificationProvider>().load();
     });
-    try {
-      final resp = await _api.get('/guardian/notifications');
-      final feed = GuardianNotificationFeed.fromJson(resp);
-      if (!mounted) return;
-      setState(() {
-        _notifications = feed.data;
-        _derived = feed.derived;
-        _unreadCount = feed.unreadCount;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = 'Gagal memuat notifikasi.';
-        _loading = false;
-      });
-    }
-  }
-
-  Future<void> _markRead(GuardianNotification n) async {
-    if (!n.isUnread) return;
-    setState(() {
-      final i = _notifications.indexOf(n);
-      _notifications[i] = GuardianNotification(
-        id: n.id,
-        type: n.type,
-        title: n.title,
-        detail: n.detail,
-        createdAt: n.createdAt,
-        readAt: DateTime.now(),
-      );
-      if (_unreadCount > 0) _unreadCount--;
-    });
-    try {
-      await _api.patch('/guardian/notifications/${n.id}/read');
-    } catch (_) {}
-  }
-
-  Future<void> _markAllRead() async {
-    setState(() {
-      _notifications = _notifications
-          .map((n) => n.isUnread
-              ? GuardianNotification(
-                  id: n.id,
-                  type: n.type,
-                  title: n.title,
-                  detail: n.detail,
-                  createdAt: n.createdAt,
-                  readAt: DateTime.now())
-              : n)
-          .toList();
-      _unreadCount = 0;
-    });
-    try {
-      await _api.patch('/guardian/notifications/read-all');
-    } catch (_) {}
   }
 
   IconData _iconFor(String type) {
@@ -145,8 +82,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final unreadCount = _unreadCount;
-    final isEmpty = _notifications.isEmpty && _derived.isEmpty;
+    final inbox = context.watch<GuardianNotificationProvider>();
+    final unreadCount = inbox.unreadCount;
+    final isEmpty = inbox.data.isEmpty && inbox.derived.isEmpty;
 
     return Column(
       children: [
@@ -186,7 +124,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
               ),
               if (unreadCount > 0)
                 TextButton(
-                  onPressed: _markAllRead,
+                  onPressed: () =>
+                      context.read<GuardianNotificationProvider>().markAllRead(),
                   child: const Text('Tandai semua dibaca',
                       style: TextStyle(
                           color: Colors.white,
@@ -197,13 +136,13 @@ class _NotificationScreenState extends State<NotificationScreen> {
           ),
         ),
         Expanded(
-          child: _loading
+          child: inbox.loading
               ? const Center(
                   child:
                       CircularProgressIndicator(color: ValerionTheme.deepTeal))
-              : _error != null
+              : inbox.error != null
                   ? Center(
-                      child: Text(_error!,
+                      child: Text(inbox.error!,
                           style: const TextStyle(
                               color: ValerionTheme.coralRedDark, fontSize: 16)))
                   : isEmpty
@@ -215,8 +154,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
                       : ListView(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                           children: [
-                            if (_derived.isNotEmpty) ..._buildDerivedSection(),
-                            for (final n in _notifications) _buildEventCard(n),
+                            if (inbox.derived.isNotEmpty) ..._buildDerivedSection(inbox.derived),
+                            for (final n in inbox.data) _buildEventCard(n),
                           ],
                         ),
         ),
@@ -226,7 +165,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   /// "Perlu perhatian hari ini": derived missed doses. Read-only by design —
   /// there is no row to mark read, so the badge cannot be cleared from here.
-  List<Widget> _buildDerivedSection() {
+  List<Widget> _buildDerivedSection(List<DerivedMissedDose> derived) {
     return [
       Row(
         children: [
@@ -241,7 +180,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         ],
       ),
       const SizedBox(height: 8),
-      for (final d in _derived)
+      for (final d in derived)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Container(
@@ -302,7 +241,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: TactileTap(
-        onTap: () => _markRead(n),
+        onTap: () =>
+            context.read<GuardianNotificationProvider>().markRead(n),
         borderRadius: BorderRadius.circular(16),
         child: Ink(
           padding: const EdgeInsets.all(16),

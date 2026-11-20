@@ -10,10 +10,12 @@ import '../../config/theme.dart';
 import '../../model/saved_location.dart';
 import '../../model/today_medication.dart';
 import '../../provider/emergency_provider.dart';
+import '../../provider/guardian_notification_provider.dart';
 import '../../provider/guardian_provider.dart';
 import '../../provider/medication_provider.dart';
 import '../../service/api_service.dart';
 import '../../service/fcm_service.dart';
+import '../../widget/guardian_nav_bar.dart';
 import '../../widget/neumorphic_widgets.dart';
 import 'activity_screen.dart';
 import 'guardian_medication_screen.dart';
@@ -32,6 +34,11 @@ class GuardianDashboardScreen extends StatefulWidget {
 class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
   int _tabIndex = 0;
   final _api = ApiService();
+
+  // Item 2: tab-select refresh hooks — the IndexedStack keeps the tabs alive,
+  // so without these their data would go stale for the dashboard's lifetime.
+  final _activityKey = GlobalKey<ActivityScreenState>();
+  final _inboxKey = GlobalKey<NotificationScreenState>();
 
   /// Live-location state for the currently selected HW. Refetched whenever
   /// the selection changes; never faked — an empty/error state is shown
@@ -90,6 +97,10 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
   void initState() {
     super.initState();
     FcmService.onAlertData = _onFcmAlert;
+    // Item 2: badge source. Tab-select refreshes live in _selectTab.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<GuardianNotificationProvider>().load();
+    });
     _refreshTimer = Timer.periodic(_refreshEvery, (_) {
       final id = _todayForHwId ?? _locForHwId;
       if (!mounted || id == null) return;
@@ -229,8 +240,9 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
                       index: _tabIndex,
                       children: [
                         _buildBerandaTab(guardianProvider, selectedId),
-                        ActivityScreen(heartWarriorId: selectedId),
-                        const NotificationScreen(),
+                        ActivityScreen(
+                            key: _activityKey, heartWarriorId: selectedId),
+                        NotificationScreen(key: _inboxKey),
                         ProfileScreen(
                           hwName: guardianProvider.selected?.fullName,
                           hwLinked: guardianProvider.heartWarriors.isNotEmpty,
@@ -1049,38 +1061,34 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
   }
 
   Widget _buildBottomNav() {
-    return Container(
-      decoration: BoxDecoration(
-        color: ValerionTheme.white,
-        border: Border(top: BorderSide(color: ValerionTheme.border)),
-      ),
-      padding: const EdgeInsets.only(bottom: 24, top: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _NavItem(
-              icon: Icons.home,
-              label: 'Beranda',
-              isActive: _tabIndex == 0,
-              onTap: () => setState(() => _tabIndex = 0)),
-          _NavItem(
-              icon: Icons.timeline,
-              label: 'Aktivitas',
-              isActive: _tabIndex == 1,
-              onTap: () => setState(() => _tabIndex = 1)),
-          _NavItem(
-              icon: Icons.notifications,
-              label: 'Notifikasi',
-              isActive: _tabIndex == 2,
-              onTap: () => setState(() => _tabIndex = 2)),
-          _NavItem(
-              icon: Icons.person,
-              label: 'Profil',
-              isActive: _tabIndex == 3,
-              onTap: () => setState(() => _tabIndex = 3)),
-        ],
-      ),
+    final inbox = context.watch<GuardianNotificationProvider>();
+    return GuardianNavBar(
+      currentIndex: _tabIndex,
+      unreadBadgeCount: inbox.unreadCount,
+      onTabSelected: _selectTab,
+      items: const [
+        GuardianNavBarItem(icon: Icons.home, label: 'Beranda'),
+        GuardianNavBarItem(icon: Icons.timeline, label: 'Aktivitas'),
+        GuardianNavBarItem(icon: Icons.notifications, label: 'Notifikasi'),
+        GuardianNavBarItem(icon: Icons.person, label: 'Profil'),
+      ],
     );
+  }
+
+  /// Item 2: switching tabs refreshes the stale-prone tabs. The IndexedStack
+  /// keeps both screens alive, so their initState fetches would otherwise
+  /// never run again for the dashboard's lifetime.
+  void _selectTab(int index) {
+    setState(() => _tabIndex = index);
+    switch (index) {
+      case 1:
+        _activityKey.currentState?.refresh();
+      case 2:
+        _inboxKey.currentState?.refresh();
+        // Badge sync: mark-read inside the tab flows to the provider already;
+        // a server-side change still needs this refetch.
+        context.read<GuardianNotificationProvider>().load();
+    }
   }
 }
 
@@ -1114,53 +1122,6 @@ class _FirstAidStep extends StatelessWidget {
               child: Text(text,
                   style: const TextStyle(fontSize: 14, color: Colors.white))),
         ],
-      ),
-    );
-  }
-}
-
-class _NavItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool isActive;
-  final VoidCallback onTap;
-
-  const _NavItem(
-      {required this.icon,
-      required this.label,
-      required this.isActive,
-      required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          constraints: const BoxConstraints(minWidth: 56, minHeight: 56),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon,
-                  color: isActive
-                      ? ValerionTheme.deepTeal
-                      : ValerionTheme.mutedText,
-                  size: 24),
-              const SizedBox(height: 4),
-              Text(label,
-                  style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: isActive
-                          ? ValerionTheme.deepTeal
-                          : ValerionTheme.mutedText)),
-            ],
-          ),
-        ),
       ),
     );
   }
