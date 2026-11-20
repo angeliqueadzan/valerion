@@ -20,11 +20,11 @@ import (
 type VoiceService struct {
 	pool                 *pgxpool.Pool
 	llm                  *OpenRouterLLMService
-	notification         *NotificationService
+	notification         alertDispatcher
 	guardianNotification *GuardianNotificationService
 }
 
-func NewVoiceService(pool *pgxpool.Pool, llm *OpenRouterLLMService, notification *NotificationService, guardianNotification *GuardianNotificationService) *VoiceService {
+func NewVoiceService(pool *pgxpool.Pool, llm *OpenRouterLLMService, notification alertDispatcher, guardianNotification *GuardianNotificationService) *VoiceService {
 	return &VoiceService{pool: pool, llm: llm, notification: notification, guardianNotification: guardianNotification}
 }
 
@@ -117,9 +117,9 @@ func (s *VoiceService) ProcessCommand(ctx context.Context, hwUserID, transcript 
 	// timely one.
 	if intent == model.IntentBantuan {
 		if guardianID, hwProfileID, gErr := s.hwGuardian(ctx, hwUserID); gErr == nil && guardianID != nil {
-			_ = s.notification.SendToUsers(ctx, []string{*guardianID}, hwProfileID,
+			notifyGuardiansBestEffort(ctx, s.notification, []string{*guardianID}, hwProfileID,
 				"Permintaan Bantuan", "Heart Warrior Anda meminta untuk dihubungi.",
-				map[string]string{"type": "bantuan", "hw_id": hwProfileID}, "high")
+				map[string]string{"type": "bantuan", "hw_id": hwProfileID}, "high", "bantuan")
 			if s.guardianNotification != nil {
 				if err := s.guardianNotification.Create(ctx, hwProfileID, model.NotificationBantuan,
 					"Permintaan Bantuan", "Heart Warrior Anda meminta untuk dihubungi."); err != nil {

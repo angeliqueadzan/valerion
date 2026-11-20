@@ -21,17 +21,37 @@ var ErrTestSOSNotAllowed = errors.New("test SOS is not allowed for this account"
 
 type EmergencyService struct {
 	pool                 *pgxpool.Pool
-	notification         *NotificationService
+	notification         alertDispatcher
 	guardianNotification *GuardianNotificationService
 	testSOSUsers         []string
 }
 
-func NewEmergencyService(pool *pgxpool.Pool, notification *NotificationService, guardianNotification *GuardianNotificationService, testSOSUsers []string) *EmergencyService {
+func NewEmergencyService(pool *pgxpool.Pool, notification alertDispatcher, guardianNotification *GuardianNotificationService, testSOSUsers []string) *EmergencyService {
 	return &EmergencyService{
 		pool:                 pool,
 		notification:         notification,
 		guardianNotification: guardianNotification,
 		testSOSUsers:         testSOSUsers,
+	}
+}
+
+// alertDispatcher is the narrow slice of *NotificationService the emergency
+// and voice alert paths need. Declared at the consumer (AGENTS.md §3.2): the
+// concrete *NotificationService satisfies it implicitly, and tests substitute
+// a fake to exercise failure handling without a Firebase client or database.
+type alertDispatcher interface {
+	SendToUsers(ctx context.Context, userIDs []string, hwID, title, body string, data map[string]string, priority string) error
+}
+
+// notifyGuardiansBestEffort logs a dispatch failure and moves on: losing the
+// push must never fail the alert itself (fail-open, NFR-11) — the persisted
+// inbox row is the durable channel, this push is the timely one. Before this
+// helper the dispatch error was discarded with `_ =`, so the recipient-lookup
+// phase (the only part of SendToUsers that can return an error) could fail
+// with no trace at all (audit S-2).
+func notifyGuardiansBestEffort(ctx context.Context, d alertDispatcher, userIDs []string, hwID, title, body string, data map[string]string, priority, category string) {
+	if err := d.SendToUsers(ctx, userIDs, hwID, title, body, data, priority); err != nil {
+		log.Printf("[emergency] FCM dispatch failed (%s): %v", category, err)
 	}
 }
 
@@ -165,7 +185,7 @@ func (s *EmergencyService) TriggerSOS(ctx context.Context, hwUserID string, req 
 		name = hw.FullName
 	}
 	if hw.GuardianID != nil {
-		_ = s.notification.SendToUsers(ctx, []string{*hw.GuardianID}, hw.ProfileID,
+		notifyGuardiansBestEffort(ctx, s.notification, []string{*hw.GuardianID}, hw.ProfileID,
 			"SOS Darurat", name+" membutuhkan bantuan segera.",
 			map[string]string{
 				"type":          "sos",
@@ -174,7 +194,7 @@ func (s *EmergencyService) TriggerSOS(ctx context.Context, hwUserID string, req 
 				"longitude":     formatCoord(req.Longitude),
 				"patient_name":  name,
 				"battery_level": strconv.Itoa(req.BatteryLevel),
-			}, "high")
+			}, "high", "sos")
 		s.notifyInbox(ctx, hw.ProfileID, model.NotificationSOS,
 			"SOS Darurat", name+" membutuhkan bantuan segera.")
 	}
@@ -213,7 +233,7 @@ func (s *EmergencyService) TriggerYellowAlert(ctx context.Context, hwUserID stri
 	}
 
 	if hw.GuardianID != nil {
-		_ = s.notification.SendToUsers(ctx, []string{*hw.GuardianID}, hw.ProfileID,
+		notifyGuardiansBestEffort(ctx, s.notification, []string{*hw.GuardianID}, hw.ProfileID,
 			"Yellow Alert", hw.FullName+" melaporkan gejala pra-sinkop.",
 			map[string]string{
 				"type":       "yellow_alert",
@@ -221,7 +241,7 @@ func (s *EmergencyService) TriggerYellowAlert(ctx context.Context, hwUserID stri
 				"transcript": req.Symptoms,
 				"latitude":   formatCoord(req.Latitude),
 				"longitude":  formatCoord(req.Longitude),
-			}, "silent")
+			}, "silent", "yellow_alert")
 		detail := "Heart Warrior melaporkan gejala pra-sinkop."
 		if req.Symptoms != "" {
 			detail = truncateRunes(req.Symptoms, 200)
@@ -379,10 +399,10 @@ func (s *EmergencyService) ReportMonitoringStopped(ctx context.Context, hwUserID
 		log.Printf("[emergency] monitoring_stopped inbox insert failed (is migration 017 applied?): %v", err)
 	}
 
-	_ = s.notification.SendToUsers(ctx, []string{*hw.GuardianID}, hw.ProfileID,
+	notifyGuardiansBestEffort(ctx, s.notification, []string{*hw.GuardianID}, hw.ProfileID,
 		"Pemantauan berhenti",
 		hw.FullName+" tidak sedang dipantau. Deteksi jatuh tidak aktif.",
-		map[string]string{"type": model.NotificationMonitoringStopped, "hw_id": hw.ProfileID}, "high")
+		map[string]string{"type": model.NotificationMonitoringStopped, "hw_id": hw.ProfileID}, "high", "monitoring_stopped")
 
 	return &model.MonitoringStoppedResult{Notified: true}, nil
 }
