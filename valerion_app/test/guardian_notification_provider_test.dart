@@ -169,4 +169,32 @@ void main() {
     expect(getCalls - afterInit, 1,
         reason: 'one tab selection = exactly one GET, not two');
   });
+
+  // Fix 2 (self-review finding #2): the dashboard initState and the inbox
+  // screen initState both call load() on the same first frame — the
+  // single-flight guard must collapse them into one GET, then release so a
+  // LATER load() fetches again.
+  test('concurrent load() calls collapse to a single GET, then release',
+      () async {
+    var getCalls = 0;
+    final client = MockClient((r) async {
+      if (r.url.path.endsWith('/guardian/notifications')) {
+        getCalls++;
+        return _json(200, _feed);
+      }
+      return _json(404);
+    });
+    final p = _provider(client);
+
+    final f1 = p.load();
+    final f2 = p.load(); // same first frame — must not issue a second GET
+    await Future.wait([f1, f2]);
+
+    expect(getCalls, 1, reason: 'the in-flight guard collapses the double call');
+    expect(p.data, hasLength(2), reason: 'both callers still see the feed');
+
+    await p.load(); // guard released: a NEW load fetches again
+    expect(getCalls, 2, reason: 'the guard must release after completion');
+    expect(p.unreadCount, 1);
+  });
 }

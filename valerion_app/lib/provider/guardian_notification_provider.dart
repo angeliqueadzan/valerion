@@ -28,6 +28,12 @@ class GuardianNotificationProvider extends ChangeNotifier {
   String? get error => _error;
 
   Future<void> load() async {
+    // Fix 2 (self-review finding #2): single-flight. The dashboard initState
+    // and the inbox screen initState both call load() on the same first
+    // frame; without this guard that is two identical GETs. A call arriving
+    // while a load is in flight simply waits for its result via the shared
+    // state change.
+    if (_loading) return;
     _loading = true;
     _error = null;
     notifyListeners();
