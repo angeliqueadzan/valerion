@@ -45,6 +45,8 @@ dependencies:
   # FallGuard countdown alarm (ALARM stream) + vibration motor
   audioplayers: ^6.0.0
   vibration: ^2.0.0
+  flutter_local_notifications: ^20.1.0
+  timezone: ^0.10.1
 
 dev_dependencies:
   flutter_test:
