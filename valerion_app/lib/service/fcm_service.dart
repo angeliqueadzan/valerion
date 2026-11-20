@@ -46,6 +46,26 @@ class FcmService {
   final ApiService _api;
   FcmService(this._api);
 
+  /// S-6: in-app listener for a foreground FCM alert, registered by the
+  /// Guardian dashboard so the Red-Alert first-aid panel appears without
+  /// waiting for the next poll cycle. Static (same pattern as
+  /// ApiService.onUnauthorized) because the dashboard has no handle on the
+  /// FcmService instance created in initState's post-frame callback. The
+  /// dashboard unregisters in dispose.
+  static void Function(Map<String, String> data)? onAlertData;
+
+  /// Single dispatch for a foreground alert: render the local notification
+  /// (S-06) and notify in-app listeners (S-06 refresh). Static and
+  /// side-effect-free besides those two, so it is unit-testable without
+  /// Firebase init — showForMessage guards its plugin calls internally.
+  static void dispatchForegroundAlert(RemoteMessage message) {
+    unawaited(AlertNotificationService.showForMessage(message));
+    final cb = onAlertData;
+    if (cb != null) {
+      cb(message.data.map((k, v) => MapEntry(k, v?.toString() ?? '')));
+    }
+  }
+
   /// Call once per login (HW or Guardian — the backend already decides who
   /// actually needs a push per alert type, so registering unconditionally
   /// for both roles is harmless and simpler than role-gating here).
@@ -65,7 +85,7 @@ class FcmService {
       // Android does NOT auto-display a foreground message; without this the
       // Guardian staring at the app would see nothing (S-06). Dedup lives in
       // the service, since FCM delivery is at-least-once.
-      unawaited(AlertNotificationService.showForMessage(message));
+      dispatchForegroundAlert(message);
     });
   }
 

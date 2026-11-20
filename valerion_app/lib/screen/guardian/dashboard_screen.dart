@@ -65,12 +65,31 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    // S-6: only unregister the hook if it is still ours — a replacement
+    // dashboard (patient switch rebuilds this screen) may already have
+    // re-registered its own instance.
+    if (FcmService.onAlertData == _onFcmAlert) {
+      FcmService.onAlertData = null;
+    }
     super.dispose();
+  }
+
+  /// S-6: a foreground Red Alert must refresh the emergency state right
+  /// away. Before this, fetchAlerts ran only at dashboard init and patient
+  /// switch, so the first-aid panel appeared only after reopening the app -
+  /// while the Guardian sat in the app, the panel never showed (FR-21
+  /// "sesaat setelah menerima notifikasi Red Alert").
+  void _onFcmAlert(Map<String, String> data) {
+    if (data['type'] != 'sos') return;
+    final id = context.read<GuardianProvider>().selectedHeartWarriorId;
+    if (!mounted || id == null) return;
+    context.read<EmergencyProvider>().fetchAlerts(heartWarriorId: id);
   }
 
   @override
   void initState() {
     super.initState();
+    FcmService.onAlertData = _onFcmAlert;
     _refreshTimer = Timer.periodic(_refreshEvery, (_) {
       final id = _todayForHwId ?? _locForHwId;
       if (!mounted || id == null) return;
