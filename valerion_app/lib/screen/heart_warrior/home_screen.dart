@@ -15,6 +15,7 @@ import '../../service/fall_guard_service.dart';
 import '../../service/fall_sos_service.dart';
 import '../../service/fcm_service.dart';
 import '../../widget/neumorphic_widgets.dart';
+import '../../widget/sos_result_overlay.dart';
 import 'hw_profile_screen.dart';
 import 'medication_screen.dart';
 import 'voice_button.dart';
@@ -125,7 +126,33 @@ class _HeartWarriorHomeScreenState extends State<HeartWarriorHomeScreen>
     // fall path (sendFallSos), so NFR-02 measures one send behaviour across
     // all SOS sources.
     final pos = await sosPositionPrefetch.resolveForSend();
-    final delivered = await context.read<EmergencyProvider>().triggerSOS(
+    final provider = context.read<EmergencyProvider>();
+    // S-7 / FR-16: the voice-escalation path (TIDAK_DIKENAL twice, repeated
+    // classification failure, or offline) must surface the full-screen SOS
+    // interface with the escalation reason — the subtitle used to be dropped
+    // on the floor and the HW only got a SnackBar. The manual path keeps its
+    // own confirmation dialog + SnackBar flow.
+    if (subtitle != null) {
+      final sendFuture =
+          provider.triggerSOS(pos.lat, pos.lng, accuracy: pos.acc, source: source);
+      var delivered = false;
+      if (mounted) {
+        delivered = await showDialog<bool>(
+              context: context,
+              barrierDismissible: false,
+              useSafeArea: false,
+              builder: (_) =>
+                  VoiceSosOverlay(subtitle: subtitle, sendFuture: sendFuture),
+            ) ??
+            false;
+      } else {
+        delivered = await sendFuture;
+      }
+      if (!mounted) return delivered;
+      setState(() => _sendingSos = false);
+      return delivered;
+    }
+    final delivered = await provider.triggerSOS(
           pos.lat,
           pos.lng,
           accuracy: pos.acc,

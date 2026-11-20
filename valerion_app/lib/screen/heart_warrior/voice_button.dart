@@ -249,7 +249,9 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
       unawaited(_speak(_response!.message));
 
       if (_response!.isDARURAT) {
-        _triggerSOS();
+        // BT-05/D-03: "antarmuka SOS tampil" — the voice DARURAT path shows
+        // the same full-screen overlay as the FR-16 escalation.
+        _triggerSOS(subtitle: 'Perintah darurat dikenali. SOS dikirim sekarang.');
       } else if (_response!.isOBAT) {
         _navigateToMedication();
       } else if (_response!.isGEJALA) {
@@ -258,7 +260,9 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
       } else if (_response!.isTIDAK_DIKENAL) {
         _consecutiveUnknown++;
         if (_consecutiveUnknown >= 2) {
-          _triggerSOS();
+          _triggerSOS(
+              subtitle:
+                  'Perintah suara tidak dikenali dua kali berturut-turut. SOS dikirim otomatis.');
         }
       } else {
         // BANTUAN lands here — the backend already notifies the Guardian
@@ -289,7 +293,9 @@ class _ValeVoiceButtonState extends State<ValeVoiceButton> {
       );
       unawaited(_speak(_response!.message));
       if (_consecutiveUnknown >= 2) {
-        _triggerSOS();
+        _triggerSOS(
+            subtitle:
+                'Perintah suara tidak dapat diproses dua kali berturut-turut. SOS dikirim otomatis.');
       }
     }
 
