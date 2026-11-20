@@ -29,10 +29,10 @@ const PairingCodeTTL = 15 * time.Minute
 
 type PairingService struct {
 	pool                *pgxpool.Pool
-	notificationService *NotificationService
+	notificationService alertDispatcher
 }
 
-func NewPairingService(pool *pgxpool.Pool, notificationService *NotificationService) *PairingService {
+func NewPairingService(pool *pgxpool.Pool, notificationService alertDispatcher) *PairingService {
 	return &PairingService{pool: pool, notificationService: notificationService}
 }
 
@@ -130,9 +130,18 @@ func (s *PairingService) LinkGuardian(ctx context.Context, guardianUserID, code 
 		return nil, err
 	}
 
-	go s.notificationService.SendToUsers(context.Background(), []string{link.HeartWarriorUserID}, link.HeartWarriorID,
-		"Guardian Terhubung", "Guardian "+guardianName+" telah terhubung ke akun Anda",
-		map[string]string{"type": "guardian_linked"}, "high")
+	// S-3: bounded fire-and-forget. The bare `go SendToUsers(context.Background(), ...)`
+	// had no timeout (a wedged send could hang the goroutine forever) and
+	// dropped its error entirely. 10 s matches the other outbound ceilings;
+	// notifyGuardiansBestEffort (5c) logs any failure. The pairing flow
+	// itself never waits on this — the notification is informational.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		notifyGuardiansBestEffort(ctx, s.notificationService, []string{link.HeartWarriorUserID}, link.HeartWarriorID,
+			"Guardian Terhubung", "Guardian "+guardianName+" telah terhubung ke akun Anda",
+			map[string]string{"type": "guardian_linked"}, "high", "guardian_linked")
+	}()
 
 	return &link, nil
 }
@@ -169,9 +178,14 @@ func (s *PairingService) UnlinkHeartWarrior(ctx context.Context, guardianUserID,
 		return err
 	}
 
-	go s.notificationService.SendToUsers(context.Background(), []string{hwUserID}, "",
-		"Guardian Terputus", "Hubungan Anda dengan Guardian telah diputuskan",
-		map[string]string{"type": "guardian_unlinked"}, "high")
+	// S-3: same bounded fire-and-forget as the link notification above.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		notifyGuardiansBestEffort(ctx, s.notificationService, []string{hwUserID}, "",
+			"Guardian Terputus", "Hubungan Anda dengan Guardian telah diputuskan",
+			map[string]string{"type": "guardian_unlinked"}, "high", "guardian_unlinked")
+	}()
 
 	return nil
 }
