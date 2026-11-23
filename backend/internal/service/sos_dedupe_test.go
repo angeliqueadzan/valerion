@@ -42,14 +42,14 @@ func skipWithoutEmergencyDedupeColumns(t *testing.T, pool *pgxpool.Pool) {
 func TestTriggerSOS_Dedupe(t *testing.T) {
 	pool := testPool(t)
 	skipWithoutEmergencyDedupeColumns(t, pool)
-	guardianUserID, _, _ := seedGuardianAndHW(t, pool)
+	_, hwUserID, _ := seedGuardianAndHW(t, pool)
 
 	d := &fakeDispatcher{}
 	svc := NewEmergencyService(pool, d, nil, nil)
 	ctx := context.Background()
 
 	req := &model.SOSRequest{ClientEventID: "evt-same-1", BatteryLevel: 50}
-	first, err := svc.TriggerSOS(ctx, guardianUserID, req)
+	first, err := svc.TriggerSOS(ctx, hwUserID, req)
 	if err != nil {
 		t.Fatalf("first send: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestTriggerSOS_Dedupe(t *testing.T) {
 		t.Fatal("first send must not be flagged duplicate")
 	}
 
-	second, err := svc.TriggerSOS(ctx, guardianUserID, req)
+	second, err := svc.TriggerSOS(ctx, hwUserID, req)
 	if err != nil {
 		t.Fatalf("retry with the same id: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestTriggerSOS_Dedupe(t *testing.T) {
 func TestTriggerSOS_DuplicateWithNullNotifiedAtRescues(t *testing.T) {
 	pool := testPool(t)
 	skipWithoutEmergencyDedupeColumns(t, pool)
-	guardianUserID, _, hwProfileID := seedGuardianAndHW(t, pool)
+	_, hwUserID, hwProfileID := seedGuardianAndHW(t, pool)
 
 	// Simulate the crash window: the row exists but the dispatch phase never
 	// completed (notified_at NULL).
@@ -112,7 +112,7 @@ func TestTriggerSOS_DuplicateWithNullNotifiedAtRescues(t *testing.T) {
 	d := &fakeDispatcher{}
 	svc := NewEmergencyService(pool, d, nil, nil)
 
-	res, err := svc.TriggerSOS(context.Background(), guardianUserID,
+	res, err := svc.TriggerSOS(context.Background(), hwUserID,
 		&model.SOSRequest{ClientEventID: "evt-rescue-1"})
 	if err != nil {
 		t.Fatalf("rescue send: %v", err)
@@ -138,7 +138,7 @@ func TestTriggerSOS_DuplicateWithNullNotifiedAtRescues(t *testing.T) {
 func TestTriggerSOS_DuplicateWithNotifiedAtSuppressed(t *testing.T) {
 	pool := testPool(t)
 	skipWithoutEmergencyDedupeColumns(t, pool)
-	guardianUserID, _, hwProfileID := seedGuardianAndHW(t, pool)
+	_, hwUserID, hwProfileID := seedGuardianAndHW(t, pool)
 
 	// Completed first delivery: row + notified_at set.
 	if _, err := pool.Exec(context.Background(), `
@@ -151,7 +151,7 @@ func TestTriggerSOS_DuplicateWithNotifiedAtSuppressed(t *testing.T) {
 	d := &fakeDispatcher{}
 	svc := NewEmergencyService(pool, d, nil, nil)
 
-	res, err := svc.TriggerSOS(context.Background(), guardianUserID,
+	res, err := svc.TriggerSOS(context.Background(), hwUserID,
 		&model.SOSRequest{ClientEventID: "evt-done-1"})
 	if err != nil {
 		t.Fatalf("duplicate send: %v", err)
@@ -169,18 +169,18 @@ func TestTriggerSOS_SameIdDifferentPatientsDoNotSwallow(t *testing.T) {
 	skipWithoutEmergencyDedupeColumns(t, pool)
 	// Two independent pairs: the same client_event_id must create TWO rows
 	// and dispatch TWICE — one patient's id can never swallow another's.
-	g1, _, hw1 := seedGuardianAndHW(t, pool)
-	g2, _, hw2 := seedGuardianAndHW(t, pool)
+	_, hwUser1, hw1 := seedGuardianAndHW(t, pool)
+	_, hwUser2, hw2 := seedGuardianAndHW(t, pool)
 
 	d := &fakeDispatcher{}
 	svc := NewEmergencyService(pool, d, nil, nil)
 	ctx := context.Background()
 
-	r1, err := svc.TriggerSOS(ctx, g1, &model.SOSRequest{ClientEventID: "evt-shared"})
+	r1, err := svc.TriggerSOS(ctx, hwUser1, &model.SOSRequest{ClientEventID: "evt-shared"})
 	if err != nil {
 		t.Fatalf("patient 1 send: %v", err)
 	}
-	r2, err := svc.TriggerSOS(ctx, g2, &model.SOSRequest{ClientEventID: "evt-shared"})
+	r2, err := svc.TriggerSOS(ctx, hwUser2, &model.SOSRequest{ClientEventID: "evt-shared"})
 	if err != nil {
 		t.Fatalf("patient 2 send: %v", err)
 	}
@@ -209,18 +209,18 @@ func TestTriggerSOS_SameIdDifferentPatientsDoNotSwallow(t *testing.T) {
 func TestTriggerYellowAlert_DedupeSuppressedWhenNotified(t *testing.T) {
 	pool := testPool(t)
 	skipWithoutEmergencyDedupeColumns(t, pool)
-	guardianUserID, _, _ := seedGuardianAndHW(t, pool)
+	_, hwUserID, _ := seedGuardianAndHW(t, pool)
 
 	d := &fakeDispatcher{}
 	svc := NewEmergencyService(pool, d, nil, nil)
 	ctx := context.Background()
 
 	req := &model.YellowAlertRequest{Symptoms: "pusing", ClientEventID: "evt-yellow-1"}
-	first, err := svc.TriggerYellowAlert(ctx, guardianUserID, req)
+	first, err := svc.TriggerYellowAlert(ctx, hwUserID, req)
 	if err != nil {
 		t.Fatalf("first yellow: %v", err)
 	}
-	second, err := svc.TriggerYellowAlert(ctx, guardianUserID, req)
+	second, err := svc.TriggerYellowAlert(ctx, hwUserID, req)
 	if err != nil {
 		t.Fatalf("yellow retry: %v", err)
 	}

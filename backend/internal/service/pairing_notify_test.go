@@ -84,6 +84,14 @@ func TestLinkGuardian_NotifiesWithBoundedContext(t *testing.T) {
 	skipWithoutPairingExpiryColumn(t, pool)
 	guardianUserID, hwUserID, hwProfileID := seedGuardianAndHW(t, pool)
 
+	// LinkGuardian locks the guardian's guardian_profiles row; the shared
+	// seed only creates the users row, so this test adds the profile.
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO guardian_profiles (user_id, full_name) VALUES ($1, 'Test Guardian')`,
+		guardianUserID); err != nil {
+		t.Fatalf("seed guardian profile: %v", err)
+	}
+
 	// LinkGuardian claims an unused pairing code, but seedGuardianAndHW
 	// already links the pair. Unlink first (draining its notification), then
 	// regenerate a code and link again — the second dispatch is the one
