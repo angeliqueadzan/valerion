@@ -18,20 +18,26 @@ type FirebaseClients struct {
 	Messaging *messaging.Client
 }
 
-// InitFirebase initializes the Firebase Admin SDK from a service-account JSON
-// file. When credentialsPath is empty the backend runs in DEV MODE: it returns
-// an empty struct, ID tokens are trusted as-is, and FCM sends are logged only.
-// Callers must only reach this with an empty path when AUTH_DEV_BYPASS was
-// explicitly set (see cmd/server/main.go) — never run production without the
-// credentials file.
-func InitFirebase(credentialsPath string) *FirebaseClients {
-	if credentialsPath == "" {
-		log.Println("[firebase] FIREBASE_CREDENTIALS_PATH unset, AUTH_DEV_BYPASS enabled — DEV MODE: no ID-token verification, FCM sends are logged only")
+// InitFirebase initializes the Firebase Admin SDK from service-account
+// credentials: credentialsJSON if set, otherwise the file at credentialsPath.
+// When both are empty the backend runs in DEV MODE: it returns an empty struct,
+// ID tokens are trusted as-is, and FCM sends are logged only. Callers must only
+// reach this with both empty when AUTH_DEV_BYPASS was explicitly set (see
+// cmd/server/main.go) — never run production without credentials.
+func InitFirebase(credentialsPath, credentialsJSON string) *FirebaseClients {
+	var creds option.ClientOption
+	switch {
+	case credentialsJSON != "":
+		creds = option.WithCredentialsJSON([]byte(credentialsJSON))
+	case credentialsPath != "":
+		creds = option.WithCredentialsFile(credentialsPath)
+	default:
+		log.Println("[firebase] no credentials, AUTH_DEV_BYPASS enabled — DEV MODE: no ID-token verification, FCM sends are logged only")
 		return &FirebaseClients{}
 	}
 
 	ctx := context.Background()
-	app, err := firebase.NewApp(ctx, nil, option.WithCredentialsFile(credentialsPath))
+	app, err := firebase.NewApp(ctx, nil, creds)
 	if err != nil {
 		log.Fatalf("[firebase] init app: %v", err)
 	}

@@ -42,8 +42,29 @@ func TestBuildMessageSilentPriorityIsVisible(t *testing.T) {
 	}
 }
 
+// A logout / location-off notice must be calm: visible, normal priority, and on
+// its own channel. If it ever landed on ChannelAlerts the Guardian's phone would
+// sound the SOS alarm for "Budi logged out".
+func TestBuildMessageInfoIsCalm(t *testing.T) {
+	msg := buildMessage("tok", "hw-1", "Heart Warrior keluar", "Budi keluar dari aplikasi",
+		map[string]string{"type": "hw_logged_out"}, "info")
+
+	if msg.Notification == nil {
+		t.Fatal("info must carry a Notification block or it is never displayed")
+	}
+	if got := msg.Android.Notification.ChannelID; got != ChannelInfo {
+		t.Errorf("channel = %q, want %q", got, ChannelInfo)
+	}
+	if msg.Android.Notification.ChannelID == ChannelAlerts {
+		t.Error("an info notice must never use the SOS alarm channel")
+	}
+	if got := msg.Android.Priority; got != "normal" {
+		t.Errorf("android priority = %q, want normal", got)
+	}
+}
+
 func TestEnvelopeOnEveryVariant(t *testing.T) {
-	for _, priority := range []string{"high", "silent", "other"} {
+	for _, priority := range []string{"high", "silent", "info", "other"} {
 		t.Run(priority, func(t *testing.T) {
 			msg := buildMessage("tok", "hw-1", "Judul", "Isi",
 				map[string]string{"type": "sos"}, priority)

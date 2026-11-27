@@ -29,12 +29,18 @@ type Config struct {
 	JWTExpiryHours int
 
 	// FirebaseCredentialsPath points at the Firebase Admin SDK service-account
-	// JSON. When empty the backend runs in DEV MODE: Firebase ID tokens are
-	// not verified and FCM sends are logged instead of dispatched.
+	// JSON. When it and FirebaseCredentialsJSON are both empty the backend
+	// runs in DEV MODE: Firebase ID tokens are not verified and FCM sends are
+	// logged instead of dispatched.
 	FirebaseCredentialsPath string
 
+	// FirebaseCredentialsJSON holds the service-account JSON itself, for hosts
+	// that provide secrets only as environment variables (e.g. Railway). Takes
+	// precedence over FirebaseCredentialsPath. Never log this value.
+	FirebaseCredentialsJSON string
+
 	// AuthDevBypass must be explicitly set (AUTH_DEV_BYPASS=true) to allow
-	// booting without FirebaseCredentialsPath. This makes the unverified
+	// booting without Firebase credentials. This makes the unverified
 	// dev-mode auth path an opt-in choice instead of the default outcome of
 	// forgetting to configure credentials in a real deployment.
 	AuthDevBypass bool
@@ -81,6 +87,7 @@ func Load() *Config {
 		JWTSecret:               getEnv("JWT_SECRET", insecureDefaultJWTSecret),
 		JWTExpiryHours:          getEnvInt("JWT_EXPIRY_HOURS", 8),
 		FirebaseCredentialsPath: getEnv("FIREBASE_CREDENTIALS_PATH", ""),
+		FirebaseCredentialsJSON: getEnv("FIREBASE_CREDENTIALS_JSON", ""),
 		AuthDevBypass:           getEnvBool("AUTH_DEV_BYPASS", false),
 		OpenRouterAPIKey:        getEnv("OPENROUTER_API_KEY", ""),
 		OpenRouterBaseURL:       getEnv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),

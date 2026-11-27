@@ -16,6 +16,27 @@ const (
 
 // MonitoringStoppedResult tells the reporting device what happened to its
 // "FallGuard monitoring stopped" report (FR-26).
+const (
+	// StatusNoticeLogout: the Heart Warrior logged out on purpose.
+	StatusNoticeLogout = "logout"
+	// StatusNoticeLocationOff: location was switched off on the HW's phone.
+	StatusNoticeLocationOff = "location_off"
+)
+
+// StatusNoticeRequest is the body of POST /emergency/status-notice. The
+// reporter's identity is the JWT, never the body.
+type StatusNoticeRequest struct {
+	Kind string `json:"kind" binding:"required,oneof=logout location_off"`
+}
+
+// StatusNoticeResult tells the device whether the Guardian was told. These are
+// calm, informational pushes only: no inbox row, no alarm.
+type StatusNoticeResult struct {
+	Notified bool `json:"notified"`
+	// Reason is "no_guardian" when there is nobody to tell.
+	Reason string `json:"reason,omitempty"`
+}
+
 type MonitoringStoppedResult struct {
 	// Notified is true when this call alerted the Guardian. It is false when
 	// the Heart Warrior has no Guardian yet, or when an identical report was

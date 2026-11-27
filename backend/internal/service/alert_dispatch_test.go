@@ -17,14 +17,22 @@ import (
 // phase, and an SOS push lost there previously vanished without a trace.
 
 type fakeDispatcher struct {
-	err    error
-	calls  int
-	lastHW string
+	err          error
+	calls        int
+	lastHW       string
+	lastTitle    string
+	lastBody     string
+	lastPriority string
+	lastData     map[string]string
 }
 
 func (f *fakeDispatcher) SendToUsers(ctx context.Context, userIDs []string, hwID, title, body string, data map[string]string, priority string) error {
 	f.calls++
 	f.lastHW = hwID
+	f.lastTitle = title
+	f.lastBody = body
+	f.lastPriority = priority
+	f.lastData = data
 	return f.err
 }
 

@@ -41,11 +41,11 @@ func main() {
 		log.Printf("[server] migrations applied from %s", dir)
 	}
 
-	if cfg.FirebaseCredentialsPath == "" && !cfg.AuthDevBypass {
-		log.Fatal("[server] FIREBASE_CREDENTIALS_PATH is unset — refusing to start with unverified phone auth. Set FIREBASE_CREDENTIALS_PATH, or explicitly set AUTH_DEV_BYPASS=true for local dev only.")
+	if cfg.FirebaseCredentialsPath == "" && cfg.FirebaseCredentialsJSON == "" && !cfg.AuthDevBypass {
+		log.Fatal("[server] Firebase credentials are unset — refusing to start with unverified phone auth. Set FIREBASE_CREDENTIALS_PATH or FIREBASE_CREDENTIALS_JSON, or explicitly set AUTH_DEV_BYPASS=true for local dev only.")
 	}
 
-	fb := config.InitFirebase(cfg.FirebaseCredentialsPath)
+	fb := config.InitFirebase(cfg.FirebaseCredentialsPath, cfg.FirebaseCredentialsJSON)
 
 	// LLM classifier for Vale Voice (OpenRouter — see AGENTS.md <llm-config>).
 	llmService := service.NewOpenRouterLLMService(cfg.OpenRouterAPIKey, cfg.OpenRouterBaseURL, cfg.OpenRouterModel)

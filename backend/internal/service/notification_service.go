@@ -22,6 +22,10 @@ import (
 const (
 	ChannelAlerts = "valerion_alerts_v2"
 	ChannelYellow = "valerion_yellow"
+	// ChannelInfo carries calm, informational pushes (the patient logged out,
+	// turned location off). It is its own channel so these never inherit the
+	// SOS alarm sound or heads-up behaviour of ChannelAlerts.
+	ChannelInfo = "valerion_info"
 )
 
 // fcmSender is the narrow slice of messaging.Client this service needs,
@@ -68,6 +72,8 @@ func NewNotificationService(pool *pgxpool.Pool, fcm *messaging.Client) *Notifica
 //     (Yellow Alert; AGENTS.md <yellow-alert>). Deliberately NOT data-only:
 //     the app does not render data-only pushes in the background, so a
 //     data-only Yellow Alert is a feature that never surfaces (FR-07).
+//   - "info"   -> normal priority, visible, on the calm ChannelInfo (patient
+//     logged out / turned location off). Never an alarm.
 //   - other    -> normal priority + visible notification.
 //
 // In dev mode (no FCM client configured) the send is logged and skipped so the
@@ -137,6 +143,14 @@ func buildMessage(token, hwID, title, body string, data map[string]string, prior
 		msg.Android = &messaging.AndroidConfig{
 			Priority:     "normal",
 			Notification: &messaging.AndroidNotification{ChannelID: ChannelYellow},
+		}
+	case "info":
+		// Visible in the shade, normal priority, no alarm: "good to know", not
+		// "act now" (patient logged out / location off).
+		msg.Notification = &messaging.Notification{Title: title, Body: body}
+		msg.Android = &messaging.AndroidConfig{
+			Priority:     "normal",
+			Notification: &messaging.AndroidNotification{ChannelID: ChannelInfo},
 		}
 	case "high":
 		msg.Notification = &messaging.Notification{Title: title, Body: body}

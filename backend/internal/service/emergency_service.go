@@ -550,6 +550,47 @@ func (s *EmergencyService) ReportMonitoringStopped(ctx context.Context, hwUserID
 	return &model.MonitoringStoppedResult{Notified: true}, nil
 }
 
+// ReportStatusNotice tells the linked Guardian, calmly, that the Heart Warrior
+// logged out or turned location off. Unlike ReportMonitoringStopped (FR-26,
+// an alarm: a fall would go undetected) these are "good to know": a normal
+// priority push on the info channel, no inbox row, no sound of an alert.
+//
+// The caller is the Heart Warrior's own device; hwUserID comes from the JWT.
+// Duplicates are the device's job to avoid (it reports a logout once, and a
+// location-off only on the on->off transition).
+func (s *EmergencyService) ReportStatusNotice(ctx context.Context, hwUserID, kind string) (*model.StatusNoticeResult, error) {
+	var title, bodySuffix, typ string
+	switch kind {
+	case model.StatusNoticeLogout:
+		title = "Heart Warrior keluar"
+		bodySuffix = " keluar dari aplikasi Valerion. Pemantauan jatuh berhenti sampai masuk kembali."
+		typ = "hw_logged_out"
+	case model.StatusNoticeLocationOff:
+		title = "Lokasi dimatikan"
+		bodySuffix = " mematikan lokasi di ponselnya. Posisi terakhir yang terlihat mungkin tidak terbaru."
+		typ = "hw_location_off"
+	default:
+		return nil, fmt.Errorf("unknown status notice kind %q", kind)
+	}
+
+	hw, err := s.hwContextByUser(ctx, hwUserID)
+	if err != nil {
+		return nil, err
+	}
+	if hw.GuardianID == nil {
+		return &model.StatusNoticeResult{Reason: "no_guardian"}, nil
+	}
+
+	name := hw.FullName
+	if name == "" {
+		name = "Heart Warrior"
+	}
+	notifyGuardiansBestEffort(ctx, s.notification, []string{*hw.GuardianID}, hw.ProfileID,
+		title, name+bodySuffix,
+		map[string]string{"type": typ, "hw_id": hw.ProfileID}, "info", typ)
+	return &model.StatusNoticeResult{Notified: true}, nil
+}
+
 // RecordFallCancellation logs a fall detection the HW dismissed
 // ("SAYA BAIK-BAIK SAJA") before SOS was sent. cancelled_at defaults to
 // NOW() in the schema. Ground-truth data for Bab 4 fall-detection

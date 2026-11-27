@@ -100,6 +100,7 @@ func Setup(
 		// foreground service stopped without a logout. HW role only — a
 		// device reports for itself, identified by its JWT.
 		protected.POST("/emergency/monitoring-stopped", middleware.RoleMiddleware("heart_warrior"), emergencyHandler.ReportMonitoringStopped)
+		protected.POST("/emergency/status-notice", middleware.RoleMiddleware("heart_warrior"), emergencyHandler.ReportStatusNotice)
 
 		// FCM device token — delivery infrastructure for FR-06/FR-07 (NFR-02)
 		protected.POST("/emergency/fcm-token", emergencyHandler.RegisterFCMToken)

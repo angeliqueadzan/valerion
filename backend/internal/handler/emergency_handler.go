@@ -134,6 +134,26 @@ func (h *EmergencyHandler) ReportMonitoringStopped(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+// ReportStatusNotice backs POST /emergency/status-notice: the Heart Warrior's
+// device reports that the user logged out or turned location off, and the
+// Guardian gets a calm informational push (never an alarm).
+func (h *EmergencyHandler) ReportStatusNotice(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+
+	var req model.StatusNoticeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	result, err := h.emergencyService.ReportStatusNotice(c.Request.Context(), userID.(string), req.Kind)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "gagal mengirim pemberitahuan status"})
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 // RecordFallCancellation backs POST /emergency/fall-cancelled. The Flutter
 // FallGuard provider calls this (best-effort) when HW dismisses a fall
 // countdown — it turns the previously silent client call into stored

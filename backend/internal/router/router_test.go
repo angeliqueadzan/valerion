@@ -52,6 +52,7 @@ func TestClientRoutesAreRegistered(t *testing.T) {
 		"PUT /api/v1/emergency/alerts/:id/status",
 		"POST /api/v1/emergency/fall-cancelled",
 		"POST /api/v1/emergency/monitoring-stopped",
+		"POST /api/v1/emergency/status-notice",
 		"POST /api/v1/emergency/fcm-token",
 		"POST /api/v1/voice/process",
 		"GET /api/v1/guardian/activity-log",

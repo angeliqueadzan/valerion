@@ -1,0 +1,8 @@
+# Allowlist: nothing else (in particular .env and the Firebase service-account
+# JSON) can enter the build context.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!migrations
