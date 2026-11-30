@@ -35,7 +35,7 @@ func main() {
 	// apply migrations/*.sql on boot in a dev/CI environment.
 	if os.Getenv("RUN_MIGRATIONS") == "true" {
 		dir := getenv("MIGRATIONS_DIR", "./migrations")
-		if err := database.RunMigrations(context.Background(), pool, dir); err != nil {
+		if err := database.RunMigrations(context.Background(), pool, dir, cfg.EncryptionKey); err != nil {
 			log.Fatalf("[server] migrations: %v", err)
 		}
 		log.Printf("[server] migrations applied from %s", dir)
@@ -56,6 +56,7 @@ func main() {
 	profileService := service.NewProfileService(pool, cfg.EncryptionKey)
 	pairingService := service.NewPairingService(pool, notificationService)
 	medicationService := service.NewMedicationService(pool, cfg.EncryptionKey)
+	medicationService.SetSchedulePush(notificationService)
 	guardianNotificationService := service.NewGuardianNotificationService(pool, cfg.EncryptionKey)
 	emergencyService := service.NewEmergencyService(pool, notificationService, guardianNotificationService, cfg.TestSOSUserIDs)
 	voiceService := service.NewVoiceService(pool, llmService, notificationService, guardianNotificationService)

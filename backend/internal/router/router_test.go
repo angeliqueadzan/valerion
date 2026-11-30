@@ -65,6 +65,7 @@ func TestClientRoutesAreRegistered(t *testing.T) {
 		"DELETE /api/v1/guardian/saved-locations/:id",
 		// Native FallGuardService posts here, outside /api/v1.
 		"PATCH /heart-warrior/location",
+		"PATCH /heart-warrior/battery",
 	}
 	for _, route := range want {
 		if !registered[route] {

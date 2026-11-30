@@ -152,3 +152,21 @@ func TestDispatchContinuesAfterOneFailure(t *testing.T) {
 		t.Errorf("second message token = %q, want live-token", fake.sent[1].Token)
 	}
 }
+
+// A schedule-sync push must wake the HW app without showing anything: no
+// Notification block (Android would display it), but high priority so it is
+// delivered promptly while the phone dozes.
+func TestBuildMessageDataIsInvisibleHighPriority(t *testing.T) {
+	msg := buildMessage("tok", "hw-1", "", "",
+		map[string]string{"type": "medication_schedule_changed"}, "data")
+
+	if msg.Notification != nil {
+		t.Fatal("a data push must not carry a Notification block")
+	}
+	if msg.Android == nil || msg.Android.Priority != "high" {
+		t.Fatalf("android priority = %v, want high", msg.Android)
+	}
+	if msg.Data["type"] != "medication_schedule_changed" {
+		t.Errorf("type = %q", msg.Data["type"])
+	}
+}

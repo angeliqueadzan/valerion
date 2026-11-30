@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -21,10 +22,43 @@ import (
 type MedicationService struct {
 	pool          *pgxpool.Pool
 	encryptionKey string
+	// Optional: wakes the HW device after a Guardian edit so its local
+	// reminder alarms re-sync without the HW opening the app. Nil in tests
+	// and dev; a schedule write never depends on it.
+	syncPush alertDispatcher
 }
 
 func NewMedicationService(pool *pgxpool.Pool, encryptionKey string) *MedicationService {
 	return &MedicationService{pool: pool, encryptionKey: encryptionKey}
+}
+
+// SetSchedulePush enables the "schedule changed" data push to the HW.
+func (s *MedicationService) SetSchedulePush(d alertDispatcher) { s.syncPush = d }
+
+// medicationScheduleChangedType is the FCM data type the HW app re-syncs on.
+const medicationScheduleChangedType = "medication_schedule_changed"
+
+// pushScheduleChanged tells the HW owning heartWarriorID (a profile id) to
+// re-fetch its schedule. Fire-and-forget with its own 10 s budget, like the
+// pairing push (S-3): the Guardian's write already succeeded and must not
+// wait on, or fail because of, FCM.
+func (s *MedicationService) pushScheduleChanged(heartWarriorID string) {
+	if s.syncPush == nil || heartWarriorID == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var hwUserID string
+		if err := s.pool.QueryRow(ctx,
+			`SELECT user_id::text FROM heart_warrior_profiles WHERE id = $1`, heartWarriorID,
+		).Scan(&hwUserID); err != nil {
+			log.Printf("[medication] schedule push: resolve HW failed: %v", err)
+			return
+		}
+		notifyGuardiansBestEffort(ctx, s.syncPush, []string{hwUserID}, heartWarriorID, "", "",
+			map[string]string{"type": medicationScheduleChangedType}, "data", medicationScheduleChangedType)
+	}()
 }
 
 const onTimeWindow = 30 * time.Minute
@@ -117,6 +151,7 @@ func (s *MedicationService) CreateSchedule(ctx context.Context, guardianUserID, 
 	if err != nil {
 		return nil, fmt.Errorf("insert medication schedule: %w", err)
 	}
+	s.pushScheduleChanged(hwID)
 	return m, nil
 }
 
@@ -186,6 +221,7 @@ func (s *MedicationService) UpdateSchedule(ctx context.Context, guardianUserID, 
 	if err != nil {
 		return nil, fmt.Errorf("update medication schedule: %w", err)
 	}
+	s.pushScheduleChanged(m.HeartWarriorID)
 	return m, nil
 }
 
@@ -194,15 +230,18 @@ func (s *MedicationService) UpdateSchedule(ctx context.Context, guardianUserID, 
 // ON DELETE CASCADE), i.e. the adherence history of that medication is
 // deleted too — the Guardian UI warns about this before confirming.
 func (s *MedicationService) DeleteSchedule(ctx context.Context, guardianUserID, scheduleID string) error {
-	tag, err := s.pool.Exec(ctx,
-		`DELETE FROM medication_schedules WHERE id = $1 AND `+guardianOwnsScheduleClause("$2"),
-		scheduleID, guardianUserID)
+	var hwID string
+	err := s.pool.QueryRow(ctx,
+		`DELETE FROM medication_schedules WHERE id = $1 AND `+guardianOwnsScheduleClause("$2")+`
+		 RETURNING heart_warrior_id::text`,
+		scheduleID, guardianUserID).Scan(&hwID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrMedicationScheduleNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("delete medication schedule: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrMedicationScheduleNotFound
-	}
+	s.pushScheduleChanged(hwID)
 	return nil
 }
 

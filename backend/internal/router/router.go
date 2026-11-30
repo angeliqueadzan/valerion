@@ -48,6 +48,7 @@ func Setup(
 	hwLocation.Use(middleware.AuthMiddleware(authService))
 	{
 		hwLocation.PATCH("/location", middleware.RoleMiddleware("heart_warrior"), savedLocationHandler.UpdateHWLocation)
+		hwLocation.PATCH("/battery", middleware.RoleMiddleware("heart_warrior"), savedLocationHandler.UpdateHWBattery)
 	}
 
 	protected := r.Group("/api/v1")

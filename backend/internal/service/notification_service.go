@@ -136,6 +136,11 @@ func buildMessage(token, hwID, title, body string, data map[string]string, prior
 		Data:  withEnvelope(data, title, body, hwID),
 	}
 	switch priority {
+	case "data":
+		// Invisible, high-priority data message: wakes the HW device so it
+		// can re-sync its local medication alarms. No Notification block on
+		// purpose — the user never sees this one.
+		msg.Android = &messaging.AndroidConfig{Priority: "high"}
 	case "silent":
 		// FR-07: inaudible, but still VISIBLE. A Notification block is what
 		// makes Android post it while the app is backgrounded or killed.

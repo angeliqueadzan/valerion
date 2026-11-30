@@ -38,6 +38,14 @@ type HWLocation struct {
 // names the Android service already sends: {"latitude","longitude"}.
 // battery_level is optional so older clients keep working; when omitted the
 // stored value is left untouched.
+// UpdateHWBatteryRequest is the battery-only body for PATCH
+// /heart-warrior/battery: sent when the latest GPS fix was too coarse to
+// replace the stored position, so the battery still refreshes without
+// making an old position look fresh.
+type UpdateHWBatteryRequest struct {
+	BatteryLevel *int `json:"battery_level" binding:"required,min=0,max=100"`
+}
+
 type UpdateHWLocationRequest struct {
 	Latitude     float64 `json:"latitude" binding:"required"`
 	Longitude    float64 `json:"longitude" binding:"required"`

@@ -19,7 +19,11 @@ import (
 // (PgConn().Exec), so a single file may contain multiple statements — the
 // recovered migrations (003, 005-010) and the reconstructed core schema all
 // rely on that.
-func RunMigrations(ctx context.Context, pool *pgxpool.Pool, dir string) error {
+//
+// encryptionKey is exposed to each file as the session setting
+// valerion.encryption_key (migration 014 encrypts existing columns with it) and
+// cleared before the connection returns to the pool.
+func RunMigrations(ctx context.Context, pool *pgxpool.Pool, dir, encryptionKey string) error {
 	if _, err := pool.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version    TEXT PRIMARY KEY,
@@ -61,8 +65,18 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool, dir string) error {
 		if err != nil {
 			return fmt.Errorf("acquire conn for migration %s: %w", name, err)
 		}
+		if _, err := conn.Exec(ctx,
+			`SELECT set_config('valerion.encryption_key', $1, false)`, encryptionKey,
+		); err != nil {
+			conn.Release()
+			return fmt.Errorf("set encryption key for migration %s: %w", name, err)
+		}
 		mrr := conn.Conn().PgConn().Exec(ctx, string(sqlBytes))
 		_, execErr := mrr.ReadAll()
+		if _, err := conn.Exec(ctx, `RESET valerion.encryption_key`); err != nil {
+			// Never hand a connection that may still hold the key back to the pool.
+			_ = conn.Conn().Close(ctx)
+		}
 		conn.Release()
 		if execErr != nil {
 			return fmt.Errorf("apply migration %s: %w", name, execErr)

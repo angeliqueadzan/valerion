@@ -128,6 +128,35 @@ func (h *SavedLocationHandler) UpdateHWLocation(c *gin.Context) {
 	c.JSON(http.StatusOK, loc)
 }
 
+// UpdateHWBattery backs PATCH /heart-warrior/battery: the native service
+// sends it when a GPS fix is rejected as too coarse, so the Guardian's
+// battery reading stays current indoors. hwUserID comes from the JWT.
+func (h *SavedLocationHandler) UpdateHWBattery(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+
+	var req model.UpdateHWBatteryRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	updated, err := h.savedLocationService.UpdateHWBattery(c.Request.Context(), userID.(string), *req.BatteryLevel)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Same FR-08 low-battery rule as the location path.
+	if updated && *req.BatteryLevel <= service.LowBatteryThreshold && h.guardianNotification != nil {
+		if err := h.guardianNotification.MaybeNotifyLowBattery(
+			c.Request.Context(), userID.(string), *req.BatteryLevel); err != nil {
+			log.Printf("[battery] low-battery notification failed: %v", err)
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"updated": updated})
+}
+
 // GetHWLocation backs the Guardian's live-map GPS lookup. heart_warrior_id is
 // required as a query param — a Guardian may have more than one linked HW.
 func (h *SavedLocationHandler) GetHWLocation(c *gin.Context) {

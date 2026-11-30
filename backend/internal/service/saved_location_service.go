@@ -155,6 +155,20 @@ func (s *SavedLocationService) UpsertHWLocation(ctx context.Context, hwUserID st
 	return &loc, nil
 }
 
+// UpdateHWBattery refreshes only battery_level. updated_at is deliberately
+// left alone: it is the position's age on the Guardian map, and a battery
+// reading says nothing about where the HW is. Returns false when the HW has
+// no location row yet (nothing to attach the battery to).
+func (s *SavedLocationService) UpdateHWBattery(ctx context.Context, hwUserID string, batteryLevel int) (bool, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE hw_locations SET battery_level = $2 WHERE hw_id = $1`,
+		hwUserID, batteryLevel)
+	if err != nil {
+		return false, fmt.Errorf("update hw battery: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // GetLatestHWLocation returns the latest known GPS position of one HW linked
 // to guardianUserID.
 func (s *SavedLocationService) GetLatestHWLocation(ctx context.Context, guardianUserID, heartWarriorID string) (*model.HWLocation, error) {
