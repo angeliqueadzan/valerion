@@ -162,7 +162,7 @@ class _AppRoot extends StatelessWidget {
 
     if (!auth.bootstrapped) {
       return const Scaffold(
-        body: Center(child: CircularProgressIndicator(color: ValerionTheme.deepTeal)),
+        body: Center(child: CircularProgressIndicator(color: ValerionTheme.refTeal)),
       );
     }
     if (!auth.isLoggedIn) return const LoginScreen();
@@ -285,7 +285,7 @@ class _RoleFlowState extends State<_RoleFlow> {
     switch (_step) {
       case _Step.loading:
         return const Scaffold(
-          body: Center(child: CircularProgressIndicator(color: ValerionTheme.deepTeal)),
+          body: Center(child: CircularProgressIndicator(color: ValerionTheme.refTeal)),
         );
 
       case _Step.onboarding:

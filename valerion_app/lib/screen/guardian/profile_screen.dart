@@ -7,6 +7,7 @@ import '../../provider/auth_provider.dart';
 import '../../provider/guardian_provider.dart';
 import '../../service/api_service.dart';
 import '../../service/firebase_auth_service.dart';
+import '../../widget/ios_widgets.dart';
 import 'guardian_medication_screen.dart';
 import 'guardian_pairing_screen.dart';
 import 'help_screen.dart';
@@ -178,16 +179,7 @@ class ProfileScreen extends StatelessWidget {
 
     return Column(
       children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-          color: ValerionTheme.deepTeal,
-          child: const Text('Profil Guardian',
-              style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white)),
-        ),
+        const LargeTitleHeader(title: 'Profil Guardian'),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
@@ -197,14 +189,14 @@ class ProfileScreen extends StatelessWidget {
                   width: 96,
                   height: 96,
                   decoration: BoxDecoration(
-                      color: ValerionTheme.deepTeal.withValues(alpha: 0.1),
+                      color: ValerionTheme.refTeal.withValues(alpha: 0.1),
                       shape: BoxShape.circle),
                   child: Center(
                     child: Text(_initials(guardianName),
                         style: const TextStyle(
                             fontSize: 32,
                             fontWeight: FontWeight.bold,
-                            color: ValerionTheme.deepTeal)),
+                            color: ValerionTheme.refTeal)),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -267,7 +259,7 @@ class ProfileScreen extends StatelessWidget {
                                       style: TextStyle(
                                           fontSize: 14,
                                           fontWeight: FontWeight.w600,
-                                          color: ValerionTheme.deepTeal)),
+                                          color: ValerionTheme.refTeal)),
                                 ],
                               ),
                             ],
@@ -292,7 +284,7 @@ class ProfileScreen extends StatelessWidget {
                         label: atHeartWarriorCap
                             ? 'Batas Maksimal 3 Heart Warrior Tercapai'
                             : 'Tambah Heart Warrior',
-                        color: ValerionTheme.deepTeal,
+                        color: ValerionTheme.refTeal,
                         enabled: !atHeartWarriorCap,
                         onTap: () => _addHeartWarrior(context),
                       ),
@@ -301,21 +293,21 @@ class ProfileScreen extends StatelessWidget {
                         _MenuTile(
                           icon: Icons.edit_note,
                           label: 'Edit Data Kesehatan',
-                          color: ValerionTheme.deepTeal,
+                          color: ValerionTheme.refTeal,
                           onTap: () => _editHeartWarrior(context),
                         ),
                         const Divider(height: 1),
                         _MenuTile(
                           icon: Icons.medication_outlined,
                           label: 'Kelola Obat',
-                          color: ValerionTheme.deepTeal,
+                          color: ValerionTheme.refTeal,
                           onTap: () => _manageMedications(context),
                         ),
                         const Divider(height: 1),
                         _MenuTile(
                           icon: Icons.place_outlined,
                           label: 'Lokasi Tersimpan',
-                          color: ValerionTheme.deepTeal,
+                          color: ValerionTheme.refTeal,
                           onTap: () => _manageSavedLocations(context),
                         ),
                       ],
@@ -323,7 +315,7 @@ class ProfileScreen extends StatelessWidget {
                       _MenuTile(
                         icon: Icons.notifications_active_outlined,
                         label: 'Pengaturan Notifikasi',
-                        color: ValerionTheme.sageGreen,
+                        color: ValerionTheme.refTeal,
                         onTap: () async {
                           // Opens the OS app-settings page: this is the repair
                           // path for a Guardian whose alerts are blocked by a
@@ -345,7 +337,7 @@ class ProfileScreen extends StatelessWidget {
                       _MenuTile(
                         icon: Icons.help_outline,
                         label: 'Bantuan',
-                        color: ValerionTheme.deepTeal,
+                        color: ValerionTheme.refTeal,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
                               builder: (_) => const HelpScreen()),

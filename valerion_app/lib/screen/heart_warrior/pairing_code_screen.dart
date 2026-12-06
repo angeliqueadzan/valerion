@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../config/theme.dart';
 import '../../service/api_service.dart';
+import '../../widget/ios_widgets.dart';
 import '../../widget/neumorphic_widgets.dart';
 
 class PairingCodeScreen extends StatefulWidget {
@@ -76,7 +77,7 @@ class _PairingCodeScreenState extends State<PairingCodeScreen> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 32),
             child: _loading
-                ? const CircularProgressIndicator(color: ValerionTheme.deepTeal)
+                ? const CircularProgressIndicator(color: ValerionTheme.refTeal)
                 : _error != null
                     ? Column(
                         mainAxisSize: MainAxisSize.min,
@@ -99,23 +100,29 @@ class _PairingCodeScreenState extends State<PairingCodeScreen> {
                     : Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.family_restroom,
-                              size: 72, color: ValerionTheme.deepTeal),
+                          const TintedIcon(
+                            icon: Icons.family_restroom_rounded,
+                            color: ValerionTheme.refTeal,
+                            size: 96,
+                            iconSize: 54,
+                          ),
                           const SizedBox(height: 24),
                           const Text(
                             'Kode Pairing Anda',
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.bold,
+                                fontSize: 32,
+                                fontWeight: FontWeight.w800,
                                 color: ValerionTheme.darkText),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           const Text(
                             'Berikan kode ini kepada Guardian Anda untuk menghubungkan akun.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                                fontSize: 16, color: ValerionTheme.mutedText),
+                                fontSize: 19,
+                                height: 1.4,
+                                color: ValerionTheme.mutedText),
                           ),
                           const SizedBox(height: 32),
                           Container(
@@ -133,7 +140,7 @@ class _PairingCodeScreenState extends State<PairingCodeScreen> {
                                 fontSize: 48,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 8,
-                                color: ValerionTheme.deepTeal,
+                                color: ValerionTheme.refTeal,
                               ),
                             ),
                           ),
@@ -143,23 +150,23 @@ class _PairingCodeScreenState extends State<PairingCodeScreen> {
                             borderRadius: BorderRadius.circular(16),
                             child: Ink(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 20, vertical: 12),
+                                  horizontal: 24, vertical: 16),
                               decoration: BoxDecoration(
-                                color: ValerionTheme.deepTeal
+                                color: ValerionTheme.refTeal
                                     .withValues(alpha: 0.1),
                                 borderRadius: BorderRadius.circular(16),
                               ),
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.copy,
-                                      size: 20, color: ValerionTheme.deepTeal),
-                                  SizedBox(width: 8),
+                                  Icon(Icons.copy_rounded,
+                                      size: 26, color: ValerionTheme.refTeal),
+                                  SizedBox(width: 10),
                                   Text('Salin Kode',
                                       style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w600,
-                                          color: ValerionTheme.deepTeal)),
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w700,
+                                          color: ValerionTheme.refTeal)),
                                 ],
                               ),
                             ),

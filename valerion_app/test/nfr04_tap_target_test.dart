@@ -60,7 +60,7 @@ void main() {
         Offset(tester.getSize(target).width / 2, 2));
     await tester.pump();
 
-    expect(_chipColor(tester, 'Minggu Ini'), ValerionTheme.deepTeal);
+    expect(_chipColor(tester, 'Minggu Ini'), ValerionTheme.refTeal);
     expect(_chipColor(tester, 'Hari Ini'), ValerionTheme.white);
   });
 

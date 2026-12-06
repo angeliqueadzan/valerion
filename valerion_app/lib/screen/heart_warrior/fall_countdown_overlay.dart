@@ -26,16 +26,25 @@ class FallCountdownOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: ValerionTheme.coralRed,
+      // refCoralDeep: white text on it is ~5.0:1 (coralRed was ~4.0:1).
+      backgroundColor: ValerionTheme.refCoralDeep,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.warning_amber_rounded,
-                  color: Colors.white, size: 96),
-              const SizedBox(height: 16),
+              Container(
+                width: 156,
+                height: 156,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.warning_amber_rounded,
+                    color: Colors.white, size: 92),
+              ),
+              const SizedBox(height: 24),
               const Text('TERDETEKSI JATUH',
                   style: TextStyle(
                       fontSize: 34,
@@ -62,10 +71,10 @@ class FallCountdownOverlay extends StatelessWidget {
                     backgroundColor: Colors.white,
                     disabledBackgroundColor:
                         Colors.white.withValues(alpha: 0.4),
-                    foregroundColor: ValerionTheme.coralRed,
+                    foregroundColor: ValerionTheme.refCoralDeep,
                     disabledForegroundColor:
-                        ValerionTheme.coralRed.withValues(alpha: 0.6),
-                    padding: const EdgeInsets.symmetric(vertical: 20),
+                        ValerionTheme.refCoralDeep.withValues(alpha: 0.6),
+                    padding: const EdgeInsets.symmetric(vertical: 22),
                   ),
                   child: Text(
                       sosDispatched

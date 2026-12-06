@@ -57,12 +57,17 @@ class FallGuardService : Service(), SensorEventListener {
         /// showWhenLocked/turnScreenOn — Dart's _beginCountdown() calls this
         /// via the "showFallAlert" MethodChannel case in MainActivity).
         /// Called from a Context that may or may not be this service's own.
-        fun showFallAlert(context: Context, withCancelAction: Boolean = false) {
+        fun showFallAlert(
+            context: Context,
+            withCancelAction: Boolean = false,
+            remainingSeconds: Int = NativeFallCountdown.COUNTDOWN_SECONDS,
+        ) {
             ensureFallAlertChannel(context)
-            val intent = Intent(context, MainActivity::class.java).apply {
-                action = ACTION_SHOW_FALL_ALERT
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            }
+            fallAlertActive = true
+            // Full-screen + tap target is the native alert screen, not
+            // MainActivity: its first frame is the countdown, never the
+            // beranda (see FallAlertActivity KDoc).
+            val intent = FallAlertActivity.intent(context, remainingSeconds)
             val pendingIntent = PendingIntent.getActivity(
                 context, 0, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -96,7 +101,44 @@ class FallGuardService : Service(), SensorEventListener {
             val notification = builder.build()
             ContextCompat.getSystemService(context, NotificationManager::class.java)
                 ?.notify(FALL_ALERT_NOTIFICATION_ID, notification)
+            // The full-screen intent only fires with the screen off or the
+            // keyguard up; on the home screen / another app Android demotes
+            // it to a heads-up. Start the screen directly in that case.
+            val launched = FallAlertActivity.launchIfBackground(context, remainingSeconds)
+            android.util.Log.i(
+                LOG_TAG,
+                "fall alert shown fsiAllowed=${canUseFullScreenIntent(context)} " +
+                    "overlayAllowed=${canDrawOverlays(context)} directLaunch=$launched " +
+                    "appInForeground=${MainActivity.inForeground}"
+            )
         }
+
+        /// The app's Silent Mode (SilentModeProvider), read from the
+        /// shared_preferences plugin store so it also works with the Flutter
+        /// engine gone. Unreadable -> false: the alarm sounds.
+        internal fun isAppSilentMode(context: Context): Boolean = try {
+            context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .getBoolean("flutter.valerion.silentMode", false)
+        } catch (e: Exception) {
+            false
+        }
+
+        /// FallGuardProvider.freeFallGatePrefKey from the plugin store; same
+        /// default (OFF = Bab 3 baseline) when unreadable.
+        internal fun isFreeFallGateOn(context: Context): Boolean = try {
+            context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .getBoolean("flutter.valerion.fallGuard.freeFallGate", false)
+        } catch (e: Exception) {
+            false
+        }
+
+        internal fun canUseFullScreenIntent(context: Context): Boolean =
+            Build.VERSION.SDK_INT < 34 ||
+                context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+        internal fun canDrawOverlays(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                android.provider.Settings.canDrawOverlays(context)
 
         /// Cancels the fall-alert notification. Called on cancel/acknowledge
         /// from Dart ("dismissFallAlert") — does NOT touch MainActivity's
@@ -105,7 +147,14 @@ class FallGuardService : Service(), SensorEventListener {
         fun dismissFallAlert(context: Context) {
             ContextCompat.getSystemService(context, NotificationManager::class.java)
                 ?.cancel(FALL_ALERT_NOTIFICATION_ID)
+            fallAlertActive = false
+            FallAlertActivity.finishIfShowing()
         }
+
+        /// True from showFallAlert() until dismissFallAlert(), whichever side
+        /// (Dart or native) owns the countdown, including while its SOS is
+        /// being sent. A medication reminder never covers it (problem 2).
+        @Volatile internal var fallAlertActive = false
 
         private fun ensureFallAlertChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -219,6 +268,43 @@ class FallGuardService : Service(), SensorEventListener {
             sensorEventSink = null
         }
 
+        private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+        /** Immediately notifies Flutter in foreground that a medication alarm fired. */
+        internal fun notifyMedReminderFired(scheduleId: String, slotEpochSec: Long, time: String) {
+            mainHandler.post {
+                val engine = flutterEngine ?: return@post
+                io.flutter.plugin.common.MethodChannel(
+                    engine.dartExecutor.binaryMessenger,
+                    "valerion/fall_guard"
+                ).invokeMethod(
+                    "medReminderFired",
+                    mapOf(
+                        "scheduleId" to scheduleId,
+                        "slotEpochSec" to slotEpochSec,
+                        "time" to time,
+                    )
+                )
+            }
+        }
+
+        /** Tells Flutter when native MedReminderActivity handled a slot. */
+        internal fun notifyMedReminderHandled(scheduleId: String, slotEpochSec: Long) {
+            mainHandler.post {
+                val engine = flutterEngine ?: return@post
+                io.flutter.plugin.common.MethodChannel(
+                    engine.dartExecutor.binaryMessenger,
+                    "valerion/fall_guard"
+                ).invokeMethod(
+                    "medReminderHandled",
+                    mapOf(
+                        "scheduleId" to scheduleId,
+                        "slotEpochSec" to slotEpochSec,
+                    )
+                )
+            }
+        }
+
         /**
          * Encrypted store for the JWT + API base URL handed down by Dart.
          * The in-memory companion vars die with the process, but a
@@ -274,16 +360,42 @@ class FallGuardService : Service(), SensorEventListener {
         LocationServices.getFusedLocationProviderClient(this)
     }
 
+    private val MAX_ACCURACY_M = 50f
+    private val COARSE_AFTER_MS = 15 * 60 * 1000L
+
     // Poll GPS every 3 minutes (spec allows 1-5 minutes), with 1 minute as the
     // fastest the system may deliver an update.
     private val locationRequest: LocationRequest = LocationRequest.Builder(
-        Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+        // High accuracy (GPS): balanced mode is only block-level (~100 m).
+        Priority.PRIORITY_HIGH_ACCURACY,
         3 * 60 * 1000L
-    ).setMinUpdateIntervalMillis(60 * 1000L).build()
+    ).setMinUpdateIntervalMillis(60 * 1000L)
+        .setWaitForAccurateLocation(true)
+        .build()
+
+    // Elapsed-realtime of the last fix accurate enough to send.
+    private var lastAccurateFixAt = 0L
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             result.lastLocation?.let { location ->
+                // A coarse fix (indoors, Wi-Fi/cell only) must not move the
+                // Guardian's pin off a good one. After a long gap any fix is
+                // better than a stale position.
+                val now = android.os.SystemClock.elapsedRealtime()
+                val accurate = location.hasAccuracy() &&
+                    location.accuracy <= MAX_ACCURACY_M
+                android.util.Log.d("FallGuard",
+                    "location accuracy=${location.accuracy}m accepted=$accurate")
+                if (accurate) {
+                    lastAccurateFixAt = now
+                } else if (lastAccurateFixAt != 0L &&
+                    now - lastAccurateFixAt < COARSE_AFTER_MS) {
+                    // Keep the pin, but the battery reading must not freeze
+                    // for up to 15 min indoors (observed on the A26).
+                    sendBatteryToBackend()
+                    return@let
+                }
                 sendLocationToBackend(location.latitude, location.longitude)
             }
         }
@@ -377,7 +489,10 @@ class FallGuardService : Service(), SensorEventListener {
                 // Convert the monotonic impact time to wall-clock for the API.
                 val ageMs = android.os.SystemClock.elapsedRealtime() - impactElapsedMs
                 countdown.start(System.currentTimeMillis() - ageMs)
-            }
+            },
+            // Read on every impact candidate: the HW can toggle it in the app
+            // while this detector is running.
+            freeFallGateEnabled = { isFreeFallGateOn(applicationContext) },
         )
 
         registerSensors()
@@ -508,6 +623,26 @@ class FallGuardService : Service(), SensorEventListener {
     }
 
     private fun sendLocationToBackend(latitude: Double, longitude: Double) {
+        // Battery rides along with the position; omitted (not 0) when
+        // unreadable so the backend keeps the last known value.
+        val battery = batteryPercent()
+        val body = if (battery != null) {
+            "{\"latitude\":$latitude,\"longitude\":$longitude,\"battery_level\":$battery}"
+        } else {
+            "{\"latitude\":$latitude,\"longitude\":$longitude}"
+        }
+        patchToBackend("/heart-warrior/location", body)
+    }
+
+    /// Battery-only update (PATCH /heart-warrior/battery) for a fix that was
+    /// too coarse to move the pin. The backend leaves the position's
+    /// updated_at alone, so the map never shows an old position as fresh.
+    private fun sendBatteryToBackend() {
+        val battery = batteryPercent() ?: return
+        patchToBackend("/heart-warrior/battery", "{\"battery_level\":$battery}")
+    }
+
+    private fun patchToBackend(path: String, body: String) {
         var token = authToken
         var baseUrl = apiBaseUrl
         if (token == null || baseUrl == null) {
@@ -530,21 +665,13 @@ class FallGuardService : Service(), SensorEventListener {
         httpExecutor.execute {
             var connection: HttpURLConnection? = null
             try {
-                connection = (URL("$b/heart-warrior/location").openConnection() as HttpURLConnection).apply {
+                connection = (URL("$b$path").openConnection() as HttpURLConnection).apply {
                     requestMethod = "PATCH"
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("Authorization", "Bearer $t")
                     connectTimeout = 15_000
                     readTimeout = 15_000
                     doOutput = true
-                }
-                // Battery rides along with the position; omitted (not 0) when
-                // unreadable so the backend keeps the last known value.
-                val battery = batteryPercent()
-                val body = if (battery != null) {
-                    "{\"latitude\":$latitude,\"longitude\":$longitude,\"battery_level\":$battery}"
-                } else {
-                    "{\"latitude\":$latitude,\"longitude\":$longitude}"
                 }
                 OutputStreamWriter(connection.outputStream).use { writer ->
                     writer.write(body)

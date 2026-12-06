@@ -102,6 +102,20 @@ object NativeSosClient {
         return post(baseUrl, token, "/api/v1/emergency/monitoring-stopped", "{}")
     }
 
+    /**
+     * POST /emergency/status-notice: a calm "good to know" push to the Guardian
+     * (the patient turned location off; logout is reported from Dart). [kind]
+     * is a backend enum value ("logout" or "location_off"). Best-effort: false
+     * when there are no credentials or the call fails.
+     */
+    fun sendStatusNotice(context: Context, kind: String): Boolean {
+        val (token, baseUrl) = credentials(context) ?: run {
+            android.util.Log.d("NativeSosClient", "status notice '$kind': no stored credentials")
+            return false
+        }
+        return post(baseUrl, token, "/api/v1/emergency/status-notice", "{\"kind\":\"$kind\"}")
+    }
+
     private fun post(baseUrl: String, token: String, path: String, body: String): Boolean {
         var connection: HttpURLConnection? = null
         return try {
@@ -114,8 +128,14 @@ object NativeSosClient {
                 doOutput = true
             }
             OutputStreamWriter(connection.outputStream).use { it.write(body); it.flush() }
-            connection.responseCode in 200..299
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                android.util.Log.w("NativeSosClient", "POST $path -> HTTP $code")
+            }
+            code in 200..299
         } catch (e: Exception) {
+            // Path and exception type only: never the token, body or full URL.
+            android.util.Log.w("NativeSosClient", "POST $path failed: ${e.javaClass.simpleName}")
             false
         } finally {
             connection?.disconnect()

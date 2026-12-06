@@ -199,3 +199,12 @@ func (s *SavedLocationService) GetLatestHWLocation(ctx context.Context, guardian
 
 	return &loc, nil
 }
+
+// ReverseGeocode converts (lat, lng) into a human-readable street address
+// using the configured GeocodingService, returning "" when unavailable.
+func (s *SavedLocationService) ReverseGeocode(ctx context.Context, lat, lng float64) string {
+	if s.geocoding == nil {
+		return ""
+	}
+	return s.geocoding.ReverseGeocode(ctx, lat, lng)
+}

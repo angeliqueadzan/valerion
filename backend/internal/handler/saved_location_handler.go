@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 
 	"github.com/angelique/valerion-backend/internal/model"
 	"github.com/angelique/valerion-backend/internal/service"
@@ -176,4 +177,21 @@ func (h *SavedLocationHandler) GetHWLocation(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, loc)
+}
+
+// ReverseGeocode turns ?lat=&lng= into a best-effort street address for
+// Guardian SOS/alert detail sheets, keeping GEOCODING_API_KEY server-side.
+func (h *SavedLocationHandler) ReverseGeocode(c *gin.Context) {
+	lat, err := strconv.ParseFloat(c.Query("lat"), 64)
+	if err != nil || lat < -90 || lat > 90 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "lat tidak valid"})
+		return
+	}
+	lng, err := strconv.ParseFloat(c.Query("lng"), 64)
+	if err != nil || lng < -180 || lng > 180 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "lng tidak valid"})
+		return
+	}
+	address := h.savedLocationService.ReverseGeocode(c.Request.Context(), lat, lng)
+	c.JSON(http.StatusOK, gin.H{"address": address})
 }

@@ -48,3 +48,72 @@ bool gyroConfirmsImpact(double? gx, double? gy, double? gz,
   if (gx == null || gy == null || gz == null) return true;
   return gyroMagnitudeRadPerSec(gx, gy, gz) >= threshold;
 }
+
+/// Free-fall pre-phase gate — OPTIONAL, default OFF (decision 2026-11-27).
+///
+/// Problem it addresses: the locked rule (impact >= 2.5 G, then 10 s still)
+/// cannot tell "the phone was put down hard / dropped a few cm, then lay
+/// still" from "the person fell and lies still": a phone on a table is the
+/// stillest thing there is. A real fall from standing has a phase before the
+/// impact where the body (and the phone with it) is partly in free fall, so
+/// the measured magnitude drops well below 1 G. With the gate ON an impact
+/// only counts if such a phase ended shortly before it.
+///
+/// Physics of the default: pure free fall lasts t = sqrt(2h/g), so a 10 cm
+/// drop gives ~143 ms (rejected by the 200 ms minimum) and 1 m gives ~450 ms.
+///
+/// KNOWN RISK, the reason it is OFF by default: slow falls (sliding off a
+/// chair, collapsing/fainting) may never dip below the threshold for long
+/// enough, and would then be MISSED. These values are experimental
+/// variables, not Bab 3 locked values; the baseline is unchanged when OFF.
+const defaultFreeFallThresholdG = 0.6;
+const defaultFreeFallMinDurationMs = 200;
+
+/// The free-fall phase must have ended at most this long before the impact.
+const defaultFreeFallLookbackMs = 1000;
+
+/// Up to this long above the threshold does not split one free-fall phase
+/// (a few noisy samples at 50 Hz while the body tumbles).
+const defaultFreeFallMaxGapMs = 60;
+
+/// Tracks low-magnitude runs over the accelerometer stream. O(1) time and
+/// space per sample. Feed every accelerometer sample (with its time in ms)
+/// via [add]; ask [confirmsImpact] at the impact sample BEFORE adding it.
+class FreeFallTracker {
+  FreeFallTracker({
+    this.thresholdG = defaultFreeFallThresholdG,
+    this.minDurationMs = defaultFreeFallMinDurationMs,
+    this.lookbackMs = defaultFreeFallLookbackMs,
+    this.maxGapMs = defaultFreeFallMaxGapMs,
+  });
+
+  final double thresholdG;
+  final int minDurationMs;
+  final int lookbackMs;
+  final int maxGapMs;
+
+  int? _runStartMs;
+  int? _lastBelowMs;
+  int? _qualifiedEndMs;
+
+  void add(int tMs, double magnitudeG) {
+    if (magnitudeG > thresholdG) return;
+    final last = _lastBelowMs;
+    if (_runStartMs == null || last == null || tMs - last > maxGapMs) {
+      _runStartMs = tMs;
+    }
+    _lastBelowMs = tMs;
+    if (tMs - _runStartMs! >= minDurationMs) _qualifiedEndMs = tMs;
+  }
+
+  bool confirmsImpact(int impactMs) {
+    final end = _qualifiedEndMs;
+    return end != null && impactMs - end <= lookbackMs;
+  }
+
+  void reset() {
+    _runStartMs = null;
+    _lastBelowMs = null;
+    _qualifiedEndMs = null;
+  }
+}

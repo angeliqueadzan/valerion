@@ -19,13 +19,21 @@ class FallGuardPermissionStatus {
   /// so the fall alert cannot wake the screen from locked/off.
   final bool canWakeScreen;
 
+  /// False when "Display over other apps" is not granted, so the fall alert
+  /// screen cannot appear while the phone is unlocked and in use (home
+  /// screen or another app) — only a notification shows there.
+  final bool canShowOverApps;
+
   const FallGuardPermissionStatus({
     required this.locationAlways,
     required this.activityRecognition,
     required this.notification,
     required this.microphone,
     required this.canWakeScreen,
+    this.canShowOverApps = true,
   });
+
+  bool get needsOverlay => !canShowOverApps;
 
   /// Minimum for full FallGuard operation (background GPS + motion sensors).
   bool get fallGuardReady =>
@@ -50,6 +58,7 @@ Future<FallGuardPermissionStatus> checkFallGuardPermissions() async {
     notification: await Permission.notification.status,
     microphone: await Permission.microphone.status,
     canWakeScreen: await FallGuardService().canUseFullScreenIntent(),
+    canShowOverApps: await FallGuardService().canDrawOverlays(),
   );
 }
 

@@ -22,7 +22,7 @@ class VoiceSosOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: ValerionTheme.coralRed,
+      backgroundColor: ValerionTheme.refCoralDeep,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -30,8 +30,18 @@ class VoiceSosOverlay extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Icon(Icons.sos, color: Colors.white, size: 96),
-              const SizedBox(height: 16),
+              Center(
+                child: Container(
+                  width: 156,
+                  height: 156,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.sos, color: Colors.white, size: 92),
+                ),
+              ),
+              const SizedBox(height: 24),
               const Text('SOS DARURAT',
                   textAlign: TextAlign.center,
                   style: TextStyle(
@@ -41,7 +51,7 @@ class VoiceSosOverlay extends StatelessWidget {
               const SizedBox(height: 8),
               Text(subtitle,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 18, color: Colors.white)),
+                  style: const TextStyle(fontSize: 20, color: Colors.white)),
               const SizedBox(height: 24),
               FutureBuilder<bool>(
                 future: sendFuture,
@@ -78,12 +88,12 @@ class VoiceSosOverlay extends StatelessWidget {
                             : null,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.white,
-                          foregroundColor: ValerionTheme.coralRedDark,
-                          minimumSize: const Size(double.infinity, 56),
+                          foregroundColor: ValerionTheme.refCoralDeep,
+                          minimumSize: const Size(double.infinity, 68),
                         ),
                         child: const Text('TUTUP',
                             style: TextStyle(
-                                fontSize: 20, fontWeight: FontWeight.bold)),
+                                fontSize: 22, fontWeight: FontWeight.bold)),
                       ),
                     ],
                   );

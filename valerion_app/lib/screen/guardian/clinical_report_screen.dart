@@ -105,8 +105,6 @@ class _ClinicalReportScreenState extends State<ClinicalReportScreen> {
     return Scaffold(
       backgroundColor: ValerionTheme.softWhite,
       appBar: AppBar(
-        backgroundColor: ValerionTheme.deepTeal,
-        foregroundColor: Colors.white,
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
       body: SafeArea(
@@ -142,7 +140,7 @@ class _ClinicalReportScreenState extends State<ClinicalReportScreen> {
   Widget _buildBody() {
     if (_loading) {
       return const Center(
-          child: CircularProgressIndicator(color: ValerionTheme.deepTeal));
+          child: CircularProgressIndicator(color: ValerionTheme.refTeal));
     }
     final report = _report;
     if (_error != null || report == null) {

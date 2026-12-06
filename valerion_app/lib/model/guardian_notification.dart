@@ -21,7 +21,8 @@ class GuardianNotification {
       type: json['type'] ?? '',
       title: json['title'] ?? '',
       detail: json['detail'] ?? '',
-      createdAt: DateTime.tryParse(json['created_at'] ?? '') ?? DateTime.now(),
+      createdAt: DateTime.tryParse(json['created_at'] ?? '')?.toLocal() ??
+          DateTime.now(),
       readAt: json['read_at'] != null ? DateTime.tryParse(json['read_at']) : null,
     );
   }
@@ -50,7 +51,8 @@ class DerivedMissedDose {
       scheduleId: json['schedule_id'] ?? '',
       heartWarriorId: json['heart_warrior_id'] ?? '',
       medicationName: json['medication_name'] ?? '',
-      slotAt: DateTime.tryParse(json['slot_at'] ?? '') ?? DateTime.now(),
+      slotAt: DateTime.tryParse(json['slot_at'] ?? '')?.toLocal() ??
+          DateTime.now(),
     );
   }
 }

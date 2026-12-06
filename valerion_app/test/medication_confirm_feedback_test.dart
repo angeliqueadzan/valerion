@@ -34,6 +34,21 @@ MockClient failingAdherenceBackend() => MockClient((r) async {
           ],
         });
       }
+      if (r.method == 'GET' && r.url.path.endsWith('/medications/today')) {
+        return _json(200, {
+          'slots': [
+            {
+              'schedule_id': 'sched-1',
+              'medication_name': 'Bisoprolol',
+              'dose': '5 mg',
+              'slot_at': DateTime.now()
+                  .subtract(const Duration(minutes: 1))
+                  .toIso8601String(),
+              'status': 'pending',
+            }
+          ],
+        });
+      }
       return _json(500, {'error': 'database unavailable'});
     });
 
@@ -56,9 +71,8 @@ void main() {
     await tester.pumpWidget(_screen(failingAdherenceBackend()));
     await tester.pumpAndSettle();
 
-    // The local reminder overlay is pushed on the first frame for any
-    // non-empty schedule list (fallback: first schedule). Dismiss it so the
-    // medication list underneath is reachable.
+    // The reminder overlay is pushed for the due, unconfirmed slot. Dismiss
+    // it so the medication list underneath is reachable.
     await tester.tap(find.text('LEWATI / NANTI'));
     await tester.pumpAndSettle();
 

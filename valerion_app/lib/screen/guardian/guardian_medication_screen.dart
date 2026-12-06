@@ -1,10 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../config/theme.dart';
 import '../../model/medication.dart';
+import '../../model/today_medication.dart';
 import '../../service/api_service.dart';
 import '../../widget/neumorphic_widgets.dart';
+import '../../widget/suggest_field.dart';
 import 'clinical_report_screen.dart';
+
+/// Typing aid for "golongan obat"; the field stays free text (FR-09).
+const _drugClassSuggestions = [
+  'Beta blocker', 'ACE inhibitor', 'ARB', 'ARNI', 'Diuretik loop',
+  'Diuretik tiazid', 'Antagonis aldosteron', 'SGLT2 inhibitor',
+  'Antikoagulan', 'Antiplatelet', 'Statin', 'Antiaritmia', 'Nitrat',
+  'Calcium channel blocker', 'Glikosida jantung', 'Antihipertensi',
+  'Antidiabetes',
+];
 
 /// Short Indonesian labels for the fall-risk value shown on a schedule card.
 const _fallRiskShort = {
@@ -23,11 +35,13 @@ const _fallRiskShort = {
 class GuardianMedicationScreen extends StatefulWidget {
   final String heartWarriorId;
   final String heartWarriorName;
+  final ApiService? api;
 
   const GuardianMedicationScreen({
     super.key,
     required this.heartWarriorId,
     required this.heartWarriorName,
+    this.api,
   });
 
   @override
@@ -36,9 +50,11 @@ class GuardianMedicationScreen extends StatefulWidget {
 }
 
 class _GuardianMedicationScreenState extends State<GuardianMedicationScreen> {
-  final _api = ApiService();
+  late final ApiService _api = widget.api ?? ApiService();
 
   List<MedicationSchedule> _schedules = [];
+  TodayMedicationStatus? _todayStatus;
+  Map<String, TodayDose> _todayBySlot = const {};
   bool _loading = true;
   String? _error;
 
@@ -54,12 +70,30 @@ class _GuardianMedicationScreenState extends State<GuardianMedicationScreen> {
       _error = null;
     });
     try {
-      final resp = await _api
-          .get('/medications?heart_warrior_id=${widget.heartWarriorId}');
+      final schedFuture =
+          _api.get('/medications?heart_warrior_id=${widget.heartWarriorId}');
+      final todayFuture = _api
+          .get('/medications/today?heart_warrior_id=${widget.heartWarriorId}')
+          .then<TodayMedicationStatus?>(TodayMedicationStatus.fromJson)
+          .catchError((_) => null);
+
+      final resp = await schedFuture;
+      final today = await todayFuture;
       final list = resp['data'] as List? ?? [];
       _schedules = list
           .map((e) => MedicationSchedule.fromJson(e as Map<String, dynamic>))
           .toList();
+      _todayStatus = today;
+      if (today != null) {
+        final bySlot = <String, TodayDose>{};
+        for (final slot in today.slots) {
+          final hhmm = DateFormat('HH:mm').format(slot.slotAt);
+          bySlot['${slot.scheduleId}|$hhmm'] = slot;
+        }
+        _todayBySlot = bySlot;
+      } else {
+        _todayBySlot = const {};
+      }
     } on ApiException catch (e) {
       _error = e.message;
     } catch (_) {
@@ -142,8 +176,7 @@ class _GuardianMedicationScreenState extends State<GuardianMedicationScreen> {
             child: const Text('Laporan',
                 style: TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white)),
+                    fontWeight: FontWeight.w600)),
           ),
         ],
       ),
@@ -170,7 +203,7 @@ class _GuardianMedicationScreenState extends State<GuardianMedicationScreen> {
   Widget _buildList() {
     if (_loading && _schedules.isEmpty) {
       return const Center(
-          child: CircularProgressIndicator(color: ValerionTheme.deepTeal));
+          child: CircularProgressIndicator(color: ValerionTheme.refTeal));
     }
     if (_error != null && _schedules.isEmpty) {
       return _message(_error!, color: ValerionTheme.coralRedDark);
@@ -179,14 +212,32 @@ class _GuardianMedicationScreenState extends State<GuardianMedicationScreen> {
       return _message(
           'Belum ada jadwal obat.\nTekan "TAMBAH OBAT" untuk menambahkan.');
     }
+    final today = _todayStatus;
+    final showSummary = today != null && !today.isEmpty;
     return ListView.builder(
       padding: const EdgeInsets.all(16),
-      itemCount: _schedules.length,
-      itemBuilder: (_, i) => _ScheduleCard(
-        schedule: _schedules[i],
-        onEdit: () => _openForm(existing: _schedules[i]),
-        onDelete: () => _confirmDelete(_schedules[i]),
-      ),
+      itemCount: _schedules.length + (showSummary ? 1 : 0),
+      itemBuilder: (_, i) {
+        if (showSummary && i == 0) {
+          return _TodaySummaryStrip(
+            status: today,
+            onOpenReport: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => ClinicalReportScreen(
+                heartWarriorId: widget.heartWarriorId,
+                heartWarriorName: widget.heartWarriorName,
+              ),
+            )),
+          );
+        }
+        final idx = showSummary ? i - 1 : i;
+        final schedule = _schedules[idx];
+        return _ScheduleCard(
+          schedule: schedule,
+          todayBySlot: _todayBySlot,
+          onEdit: () => _openForm(existing: schedule),
+          onDelete: () => _confirmDelete(schedule),
+        );
+      },
     );
   }
 
@@ -206,15 +257,142 @@ class _GuardianMedicationScreenState extends State<GuardianMedicationScreen> {
   }
 }
 
+class _TodaySummaryStrip extends StatelessWidget {
+  final TodayMedicationStatus status;
+  final VoidCallback onOpenReport;
+  const _TodaySummaryStrip({required this.status, required this.onOpenReport});
+
+  @override
+  Widget build(BuildContext context) {
+    final allDone = status.pending == 0 && status.missed == 0;
+    final accent = status.missed > 0
+        ? ValerionTheme.coralRed
+        : allDone
+            ? ValerionTheme.sageGreen
+            : ValerionTheme.refTeal;
+    final label = status.missed > 0
+        ? 'Hari ini: ${status.taken}/${status.total} diminum (${status.missed} terlewat)'
+        : allDone
+            ? 'Hari ini: semua ${status.total} dosis sudah diminum'
+            : 'Hari ini: ${status.taken} dari ${status.total} dosis sudah diminum';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            allDone
+                ? Icons.check_circle_rounded
+                : status.missed > 0
+                    ? Icons.warning_amber_rounded
+                    : Icons.medication_rounded,
+            color: accent,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: ValerionTheme.darkText,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onOpenReport,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+            ),
+            child: const Text('Laporan',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ScheduleCard extends StatelessWidget {
   final MedicationSchedule schedule;
+  final Map<String, TodayDose> todayBySlot;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   const _ScheduleCard({
     required this.schedule,
+    required this.todayBySlot,
     required this.onEdit,
     required this.onDelete,
   });
+
+  Widget _slotChip(String hhmm) {
+    final dose = todayBySlot['${schedule.id}|$hhmm'];
+    final (IconData? icon, Color fg, Color bg, String suffix) =
+        switch (dose?.status) {
+      'on_time' => (
+          Icons.check_circle,
+          ValerionTheme.refLeafDeep,
+          ValerionTheme.sageGreen.withValues(alpha: 0.14),
+          ' • Diminum',
+        ),
+      'late' => (
+          Icons.access_time_filled,
+          const Color(0xFF92400E),
+          ValerionTheme.warningYellow.withValues(alpha: 0.18),
+          ' • Diminum (telat)',
+        ),
+      'missed' => (
+          Icons.cancel,
+          ValerionTheme.coralRedDark,
+          ValerionTheme.coralRed.withValues(alpha: 0.12),
+          ' • Terlewat',
+        ),
+      'pending' => (
+          Icons.schedule,
+          ValerionTheme.refTeal,
+          ValerionTheme.refTeal.withValues(alpha: 0.10),
+          ' • Belum diminum',
+        ),
+      _ => (
+          null,
+          ValerionTheme.refTeal,
+          ValerionTheme.refTeal.withValues(alpha: 0.10),
+          '',
+        ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 17, color: fg),
+            const SizedBox(width: 6),
+          ],
+          Text(
+            '$hhmm$suffix',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -253,18 +431,13 @@ class _ScheduleCard extends StatelessWidget {
                   style: const TextStyle(
                       fontSize: 15, color: ValerionTheme.coralRedDark)),
             ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
-            children: schedule.times
-                .map((t) => Chip(
-                      label: Text(t, style: const TextStyle(fontSize: 15)),
-                      backgroundColor:
-                          ValerionTheme.deepTeal.withValues(alpha: 0.1),
-                    ))
-                .toList(),
+            runSpacing: 8,
+            children: schedule.times.map(_slotChip).toList(),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           // Labelled text buttons, not bare icons: clearer targets and no
           // guessing what a pencil/bin glyph does.
           Row(
@@ -275,7 +448,7 @@ class _ScheduleCard extends StatelessWidget {
                   icon: const Icon(Icons.edit_outlined),
                   label: const Text('UBAH', style: TextStyle(fontSize: 16)),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: ValerionTheme.deepTeal,
+                    foregroundColor: ValerionTheme.refTeal,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                 ),
@@ -483,12 +656,11 @@ class _MedicationFormScreenState extends State<_MedicationFormScreen> {
                     ),
                     const SizedBox(height: 20),
                     _label('Golongan Obat (opsional)'),
-                    TextField(
+                    SuggestField(
                       controller: _drugClassController,
+                      suggestions: _drugClassSuggestions,
+                      hintText: 'Contoh: antihipertensi',
                       maxLength: 60,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: ValerionTheme.neumorphicInput(
-                          hintText: 'Contoh: antihipertensi'),
                     ),
                     const SizedBox(height: 8),
                     _label('Aturan Minum'),
@@ -544,7 +716,7 @@ class _MedicationFormScreenState extends State<_MedicationFormScreen> {
                                       style: const TextStyle(fontSize: 16)),
                                   onDeleted: () =>
                                       setState(() => _times.remove(t)),
-                                  backgroundColor: ValerionTheme.deepTeal
+                                  backgroundColor: ValerionTheme.refTeal
                                       .withValues(alpha: 0.1),
                                 ))
                             .toList(),
@@ -556,13 +728,13 @@ class _MedicationFormScreenState extends State<_MedicationFormScreen> {
                       child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.add_alarm, color: ValerionTheme.deepTeal),
+                          Icon(Icons.add_alarm, color: ValerionTheme.refTeal),
                           SizedBox(width: 8),
                           Text('Tambah Jam',
                               style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w600,
-                                  color: ValerionTheme.deepTeal)),
+                                  color: ValerionTheme.refTeal)),
                         ],
                       ),
                     ),

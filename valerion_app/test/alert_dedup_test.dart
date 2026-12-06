@@ -1,3 +1,4 @@
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:valerion_app/service/alert_notification_service.dart';
 
@@ -8,6 +9,19 @@ void main() {
     final dedup = EventDeduper();
     expect(dedup.firstSighting('evt-1'), true);
     expect(dedup.firstSighting('evt-1'), false);
+  });
+
+  test('a schedule-sync push is never rendered as a notification', () async {
+    AlertNotificationService.deduper.clear();
+    await AlertNotificationService.showForMessage(const RemoteMessage(data: {
+      'type': 'medication_schedule_changed',
+      'event_id': 'evt-sync',
+      'title': '',
+      'body': '',
+    }));
+    // The render path records the event id first; nothing recorded means the
+    // message was dropped before reaching the notification plugin.
+    expect(AlertNotificationService.deduper.length, 0);
   });
 
   test('an empty event id is never suppressed', () {

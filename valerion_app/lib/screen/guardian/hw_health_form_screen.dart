@@ -3,6 +3,7 @@ import '../../config/theme.dart';
 import '../../model/heart_warrior_profile.dart';
 import '../../service/api_service.dart';
 import '../../widget/neumorphic_widgets.dart';
+import '../../widget/suggest_field.dart';
 
 class HwHealthFormScreen extends StatefulWidget {
   final String heartWarriorId;
@@ -52,6 +53,12 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
   final _comorbidOtherController = TextEditingController();
 
   final List<String> _allergies = [];
+  static const _allergySuggestions = [
+    'Penisilin', 'Amoksisilin', 'Sefalosporin', 'Sulfa', 'Aspirin',
+    'Ibuprofen', 'Parasetamol', 'Kontras iodin', 'Obat bius', 'Lateks',
+    'Udang', 'Kepiting', 'Ikan laut', 'Telur', 'Susu sapi', 'Kacang tanah',
+    'Kedelai', 'Gandum', 'Debu', 'Bulu hewan', 'Sengatan lebah',
+  ];
 
   bool _submitting = false;
   String? _error;
@@ -106,7 +113,7 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
     final text = _allergyInputController.text.trim();
     if (text.isEmpty) return;
     setState(() {
-      _allergies.add(text);
+      if (!_allergies.contains(text)) _allergies.add(text);
       _allergyInputController.clear();
     });
   }
@@ -210,8 +217,8 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
-                        color: ValerionTheme.softWhite,
-                        borderRadius: BorderRadius.circular(16),
+                        color: ValerionTheme.white,
+                        borderRadius: BorderRadius.circular(20),
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: DropdownButtonHideUnderline(
@@ -252,7 +259,7 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                                   const EdgeInsets.symmetric(horizontal: 20),
                               decoration: BoxDecoration(
                                 color: selected
-                                    ? ValerionTheme.deepTeal
+                                    ? ValerionTheme.refTeal
                                     : ValerionTheme.white,
                                 borderRadius: BorderRadius.circular(12),
                                 boxShadow: selected
@@ -291,10 +298,11 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                     Row(
                       children: [
                         Expanded(
-                          child: TextField(
+                          child: SuggestField(
                             controller: _allergyInputController,
-                            decoration: ValerionTheme.neumorphicInput(
-                                hintText: 'Contoh: Penisilin'),
+                            suggestions: _allergySuggestions,
+                            hintText: 'Contoh: Penisilin',
+                            onSelected: (_) => _addAllergy(),
                             onSubmitted: (_) => _addAllergy(),
                           ),
                         ),
@@ -304,7 +312,7 @@ class _HwHealthFormScreenState extends State<HwHealthFormScreen> {
                           radius: 16,
                           padding: const EdgeInsets.all(18),
                           child: const Icon(Icons.add,
-                              color: ValerionTheme.deepTeal),
+                              color: ValerionTheme.refTeal),
                         ),
                       ],
                     ),

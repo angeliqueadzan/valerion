@@ -2,11 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../config/theme.dart';
 import '../../model/medication.dart';
-import '../../widget/neumorphic_widgets.dart';
+import '../../widget/ios_widgets.dart';
 
-/// Full-screen medication reminder matching the reference mockup: green
-/// backdrop, bell icon, "WAKTU MINUM OBAT!" + name/dose display text, capsule
-/// illustration, and two large action buttons.
+/// Full-screen medication reminder: a large tinted bell, the medicine name and
+/// dose on one card, and two stacked full-width actions.
 ///
 /// Local-only trigger (no FCM — see docs/FCM_STATUS.md): the caller decides
 /// when to push this route. [onTaken] confirms the dose via the existing
@@ -27,57 +26,77 @@ class MedicationReminderOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: ValerionTheme.refLeafDark,
+      backgroundColor: ValerionTheme.softWhite,
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
           child: Column(
             children: [
-              Container(
-                width: 96,
-                height: 96,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.notifications,
-                    color: Colors.white, size: 52),
+              const Spacer(),
+              const TintedIcon(
+                icon: Icons.notifications_active_rounded,
+                color: ValerionTheme.refLeafDeep,
+                size: 112,
+                iconSize: 64,
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 24),
               const Text(
-                'WAKTU MINUM\nOBAT!',
+                'Waktunya minum obat',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 40,
+                  fontSize: 36,
                   height: 1.15,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  color: ValerionTheme.darkText,
                 ),
               ),
-              const SizedBox(height: 12),
-              Text(
-                '${schedule.medicationName} - ${schedule.dose}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
+              const SizedBox(height: 28),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+                decoration: BoxDecoration(
+                  color: ValerionTheme.white,
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: ValerionTheme.softShadow,
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      schedule.medicationName,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w800,
+                        color: ValerionTheme.darkText,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${schedule.dose} • ${schedule.mealTimingLabel}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        color: ValerionTheme.mutedText,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const Expanded(child: Center(child: _CapsuleIllustration())),
-              _ReminderButton(
-                icon: Icons.check,
+              const Spacer(),
+              _ReminderAction(
+                icon: Icons.check_circle_rounded,
                 label: 'SUDAH DIMINUM',
-                color: ValerionTheme.refLeafDeep,
+                background: ValerionTheme.refLeafDeep,
+                foreground: Colors.white,
                 onTap: onTaken,
               ),
               const SizedBox(height: 12),
-              _ReminderButton(
-                icon: Icons.close,
+              _ReminderAction(
+                icon: Icons.schedule_rounded,
                 label: 'LEWATI / NANTI',
-                // Mockup sampled #F16969, but white on it is only ~2.9:1.
-                // refCoralDeep clears 4.5:1 (~5.0:1) — user judges the look.
-                color: ValerionTheme.refCoralDeep,
+                background: ValerionTheme.refTeal.withValues(alpha: 0.10),
+                foreground: ValerionTheme.refTeal,
                 onTap: onSnooze,
               ),
             ],
@@ -88,108 +107,52 @@ class MedicationReminderOverlay extends StatelessWidget {
   }
 }
 
-/// Two-tone capsule drawn from boxes (no asset file): coral left half,
-/// navy right half, white divider — as in the mockup.
-class _CapsuleIllustration extends StatelessWidget {
-  const _CapsuleIllustration();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(36),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: ValerionTheme.softShadow,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 44,
-            height: 72,
-            decoration: const BoxDecoration(
-              color: ValerionTheme.refCoral,
-              borderRadius: BorderRadius.horizontal(
-                left: Radius.circular(36),
-              ),
-            ),
-          ),
-          Container(width: 4, height: 72, color: Colors.white),
-          Container(
-            width: 44,
-            height: 72,
-            decoration: const BoxDecoration(
-              color: ValerionTheme.refNavy,
-              borderRadius: BorderRadius.horizontal(
-                right: Radius.circular(36),
-              ),
-            ),
-            child: const Center(
-              child: Text(
-                '500',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ReminderButton extends StatelessWidget {
+class _ReminderAction extends StatelessWidget {
   final IconData icon;
   final String label;
-  final Color color;
+  final Color background;
+  final Color foreground;
   final VoidCallback onTap;
 
-  const _ReminderButton({
+  const _ReminderAction({
     required this.icon,
     required this.label,
-    required this.color,
+    required this.background,
+    required this.foreground,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return TactileTap(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Ink(
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: SizedBox(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: ValerionTheme.softShadow,
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.25),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: Colors.white, size: 30),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
+        height: 76,
+        child: Material(
+          color: background,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(16),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: foreground, size: 32),
+                const SizedBox(width: 12),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: foreground,
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

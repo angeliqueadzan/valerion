@@ -272,7 +272,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: TextField(
                       controller: _phoneController,
                       keyboardType: TextInputType.phone,
-                      style: const TextStyle(fontSize: 20),
+                      style: const TextStyle(
+                          fontSize: 20, color: ValerionTheme.darkText),
                       decoration: ValerionTheme.neumorphicInput(
                           hintText: '812 3456 7890'),
                     ),
@@ -310,7 +311,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: const TextStyle(
                           fontSize: 28,
                           letterSpacing: 8,
-                          fontWeight: FontWeight.bold),
+                          fontWeight: FontWeight.bold,
+                          color: ValerionTheme.darkText),
                       decoration:
                           ValerionTheme.neumorphicInput(hintText: '______'),
                     ),

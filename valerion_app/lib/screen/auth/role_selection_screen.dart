@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../provider/auth_provider.dart';
 import '../../service/api_service.dart';
+import '../../widget/ios_widgets.dart';
 import '../../widget/neumorphic_widgets.dart';
 
 /// Shown once after first login, before any role-specific flow. Sets the
@@ -46,44 +47,47 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
     return Scaffold(
       backgroundColor: ValerionTheme.softWhite,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Text('Anda menggunakan Valerion sebagai',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: ValerionTheme.darkText)),
-              const SizedBox(height: 32),
-              _RoleCard(
-                icon: Icons.favorite,
-                color: ValerionTheme.coralRed,
-                title: 'Heart Warrior',
-                subtitle: 'Saya pengguna utama yang dipantau',
-                onTap: _busy ? null : () => _pick('heart_warrior'),
-              ),
-              const SizedBox(height: 16),
-              _RoleCard(
-                icon: Icons.shield,
-                color: ValerionTheme.deepTeal,
-                title: 'Guardian',
-                subtitle: 'Saya memantau anggota keluarga',
-                onTap: _busy ? null : () => _pick('guardian'),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 20),
-                Text(_error!,
-                    style: const TextStyle(color: ValerionTheme.coralRedDark)),
-              ],
-              if (_busy) ...[
-                const SizedBox(height: 20),
-                const CircularProgressIndicator(color: ValerionTheme.deepTeal),
-              ],
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+          children: [
+            const Text('Pilih peran Anda',
+                style: TextStyle(
+                    fontSize: 36,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                    color: ValerionTheme.darkText)),
+            const SizedBox(height: 8),
+            const Text('Anda menggunakan Valerion sebagai',
+                style:
+                    TextStyle(fontSize: 20, color: ValerionTheme.mutedText)),
+            const SizedBox(height: 32),
+            _RoleCard(
+              icon: Icons.favorite_rounded,
+              color: ValerionTheme.refCoralDeep,
+              title: 'Heart Warrior',
+              subtitle: 'Saya pengguna utama yang dipantau',
+              onTap: _busy ? null : () => _pick('heart_warrior'),
+            ),
+            const SizedBox(height: 16),
+            _RoleCard(
+              icon: Icons.shield_rounded,
+              color: ValerionTheme.refTeal,
+              title: 'Guardian',
+              subtitle: 'Saya memantau anggota keluarga',
+              onTap: _busy ? null : () => _pick('guardian'),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 20),
+              Text(_error!,
+                  style: const TextStyle(
+                      fontSize: 17, color: ValerionTheme.coralRedDark)),
             ],
-          ),
+            if (_busy) ...[
+              const SizedBox(height: 24),
+              const Center(
+                  child: CircularProgressIndicator(color: ValerionTheme.refTeal)),
+            ],
+          ],
         ),
       ),
     );
@@ -107,45 +111,53 @@ class _RoleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TactileTap(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Ink(
-        width: double.infinity,
-        padding: const EdgeInsets.all(24),
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: '$title. $subtitle',
+      excludeSemantics: true,
+      child: Container(
         decoration: BoxDecoration(
-          color: ValerionTheme.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: ValerionTheme.neumorphicShadow,
+          borderRadius: BorderRadius.circular(24),
         ),
-        child: Row(
-          children: [
-            Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.1), shape: BoxShape.circle),
-              child: Icon(icon, color: color, size: 32),
+        child: TactileTap(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(24),
+          child: Ink(
+            width: double.infinity,
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              color: ValerionTheme.white,
+              borderRadius: BorderRadius.circular(24),
+              border: ValerionTheme.cardBorder,
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title,
-                      style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: ValerionTheme.darkText)),
-                  const SizedBox(height: 4),
-                  Text(subtitle,
-                      style: const TextStyle(
-                          fontSize: 14, color: ValerionTheme.mutedText)),
-                ],
-              ),
+            child: Row(
+              children: [
+                TintedIcon(icon: icon, color: color, size: 72, iconSize: 38),
+                const SizedBox(width: 18),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: const TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w700,
+                              color: ValerionTheme.darkText)),
+                      const SizedBox(height: 4),
+                      Text(subtitle,
+                          style: const TextStyle(
+                              fontSize: 17,
+                              height: 1.3,
+                              color: ValerionTheme.mutedText)),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded,
+                    size: 34, color: ValerionTheme.placeholder),
+              ],
             ),
-            const Icon(Icons.chevron_right, color: ValerionTheme.mutedText),
-          ],
+          ),
         ),
       ),
     );

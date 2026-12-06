@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 import '../../config/theme.dart';
 import '../../model/guardian_activity.dart';
 import '../../service/api_service.dart';
+import '../../widget/ios_widgets.dart';
 import '../../widget/neumorphic_widgets.dart';
+import 'alert_location_sheet.dart';
 
 /// Guardian's full historical activity log for the linked HW — the archive
 /// view, as opposed to the Beranda tab's today-only snapshot.
@@ -118,22 +120,7 @@ class ActivityScreenState extends State<ActivityScreen> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-          color: ValerionTheme.deepTeal,
-          child: const Row(
-            children: [
-              Icon(Icons.timeline, color: Colors.white, size: 28),
-              SizedBox(width: 12),
-              Text('Aktivitas',
-                  style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white)),
-            ],
-          ),
-        ),
+        const LargeTitleHeader(title: 'Aktivitas'),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
@@ -158,7 +145,7 @@ class ActivityScreenState extends State<ActivityScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       decoration: BoxDecoration(
                         color: isSelected
-                            ? ValerionTheme.deepTeal
+                            ? ValerionTheme.refTeal
                             : ValerionTheme.white,
                         borderRadius: BorderRadius.circular(20),
                         boxShadow:
@@ -187,7 +174,7 @@ class ActivityScreenState extends State<ActivityScreen> {
           child: _loading
               ? const Center(
                   child:
-                      CircularProgressIndicator(color: ValerionTheme.deepTeal))
+                      CircularProgressIndicator(color: ValerionTheme.refTeal))
               : _error != null
                   ? Center(
                       child: Text(_error!,
@@ -207,8 +194,10 @@ class ActivityScreenState extends State<ActivityScreen> {
                           itemBuilder: (context, i) {
                             final item = _items[i];
                             final color = _colorFor(item);
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 12),
+                            final tappable = item.hasLocation ||
+                                item.type == 'sos' ||
+                                item.type == 'fall_detected';
+                            final card = Container(
                               padding: const EdgeInsets.all(16),
                               decoration: BoxDecoration(
                                 color: ValerionTheme.white,
@@ -262,8 +251,35 @@ class ActivityScreenState extends State<ActivityScreen> {
                                       ],
                                     ),
                                   ),
+                                  if (tappable)
+                                    const Padding(
+                                      padding: EdgeInsets.only(left: 4, top: 12),
+                                      child: Icon(Icons.chevron_right,
+                                          color: ValerionTheme.mutedText),
+                                    ),
                                 ],
                               ),
+                            );
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: tappable
+                                  ? InkWell(
+                                      borderRadius: BorderRadius.circular(16),
+                                      onTap: () => showSosLocationDetailSheet(
+                                        context,
+                                        title: item.title,
+                                        status: '',
+                                        createdAtLabel: formatAlertTimestamp(
+                                            item.timestamp.toIso8601String()),
+                                        isRedAlert: item.isDanger,
+                                        isYellowAlert:
+                                            item.type == 'yellow_alert',
+                                        latitude: item.latitude,
+                                        longitude: item.longitude,
+                                      ),
+                                      child: card,
+                                    )
+                                  : card,
                             );
                           },
                         ),

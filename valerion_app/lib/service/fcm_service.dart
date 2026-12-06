@@ -54,11 +54,21 @@ class FcmService {
   /// dashboard unregisters in dispose.
   static void Function(Map<String, String> data)? onAlertData;
 
+  /// Fires when a foreground `medication_schedule_changed` data push arrives so
+  /// the Heart Warrior's watcher refreshes schedules without waiting for the
+  /// next 30 s poll.
+  static final _scheduleChangedController = StreamController<void>.broadcast();
+  static Stream<void> get onMedicationScheduleChanged =>
+      _scheduleChangedController.stream;
+
   /// Single dispatch for a foreground alert: render the local notification
   /// (S-06) and notify in-app listeners (S-06 refresh). Static and
   /// side-effect-free besides those two, so it is unit-testable without
   /// Firebase init — showForMessage guards its plugin calls internally.
   static void dispatchForegroundAlert(RemoteMessage message) {
+    if (message.data['type'] == 'medication_schedule_changed') {
+      _scheduleChangedController.add(null);
+    }
     unawaited(AlertNotificationService.showForMessage(message));
     final cb = onAlertData;
     if (cb != null) {

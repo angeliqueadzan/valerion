@@ -121,6 +121,7 @@ func Setup(
 		// Guardian live-map GPS lookup — latest hw_locations row for one
 		// linked HW (404 "Lokasi belum tersedia" when never reported).
 		protected.GET("/guardian/heart-warrior-location", middleware.RoleMiddleware("guardian"), savedLocationHandler.GetHWLocation)
+		protected.GET("/guardian/reverse-geocode", middleware.RoleMiddleware("guardian"), savedLocationHandler.ReverseGeocode)
 
 		// Saved locations (L10: Home required, Office/Hospital optional,
 		// custom unlimited). Guardian-managed, per linked HW — every call

@@ -26,6 +26,8 @@ class NativeFallDetector(
     private val scheduler: Scheduler,
     private val onFallSuspected: (detectedAtMs: Long) -> Unit,
     private val impactThresholdG: Double = IMPACT_THRESHOLD_G,
+    /** Optional free-fall pre-phase gate, default OFF (FreeFallTracker). */
+    private val freeFallGateEnabled: () -> Boolean = { false },
 ) {
     interface Scheduler {
         /** Runs [task] once after [delayMs]; returns a handle for [cancel]. */
@@ -58,11 +60,18 @@ class NativeFallDetector(
         hasGyro = true
     }
 
+    private val freeFall = FreeFallTracker()
+
     fun onAccel(x: Float, y: Float, z: Float) {
         val magnitudeG = sqrt((x * x + y * y + z * z).toDouble()) / EARTH_GRAVITY
+        val now = clockMs()
+        // Asked before this sample is added, exactly like the Dart provider.
+        val freeFallSeen = freeFall.confirmsImpact(now)
+        freeFall.add(now, magnitudeG)
 
         if (!impactSeen && magnitudeG >= impactThresholdG) {
             if (!gyroConfirmsImpact()) return // low rotation: not a fall
+            if (freeFallGateEnabled() && !freeFallSeen) return // set down, not a fall
             impactSeen = true
             impactAtMs = clockMs()
             stillnessTimer?.let(scheduler::cancel)
@@ -100,5 +109,47 @@ class NativeFallDetector(
     fun reset() {
         fallSuspected = false
         resetImpact()
+    }
+}
+
+/**
+ * Kotlin port of fall_detector.dart::FreeFallTracker (problem 3, 2026-11-27).
+ * Same defaults and the same update rule; see the Dart KDoc for the physics
+ * and the missed-slow-fall risk. O(1) per sample.
+ */
+class FreeFallTracker(
+    private val thresholdG: Double = THRESHOLD_G,
+    private val minDurationMs: Long = MIN_DURATION_MS,
+    private val lookbackMs: Long = LOOKBACK_MS,
+    private val maxGapMs: Long = MAX_GAP_MS,
+) {
+    companion object {
+        const val THRESHOLD_G = 0.6
+        const val MIN_DURATION_MS = 200L
+        const val LOOKBACK_MS = 1000L
+        const val MAX_GAP_MS = 60L
+    }
+
+    private var runStartMs: Long? = null
+    private var lastBelowMs: Long? = null
+    private var qualifiedEndMs: Long? = null
+
+    fun add(tMs: Long, magnitudeG: Double) {
+        if (magnitudeG > thresholdG) return
+        val last = lastBelowMs
+        if (runStartMs == null || last == null || tMs - last > maxGapMs) runStartMs = tMs
+        lastBelowMs = tMs
+        if (tMs - runStartMs!! >= minDurationMs) qualifiedEndMs = tMs
+    }
+
+    fun confirmsImpact(impactMs: Long): Boolean {
+        val end = qualifiedEndMs ?: return false
+        return impactMs - end <= lookbackMs
+    }
+
+    fun reset() {
+        runStartMs = null
+        lastBelowMs = null
+        qualifiedEndMs = null
     }
 }

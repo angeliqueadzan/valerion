@@ -59,8 +59,15 @@ android {
             // `flutter run --release` works out of the box with the debug key.
             // Replace with a real signing config before publishing.
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8 removes unused code and shrinks resources. Extra keep rules
+            // live in proguard-rules.pro; test a release build on a device
+            // (notifications, FCM, FallGuard) after any dependency change.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 }
@@ -75,7 +82,8 @@ dependencies {
     // Firebase Cloud Messaging (BoM keeps the individual artifacts aligned).
     implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
     implementation("com.google.firebase:firebase-messaging")
-    implementation("com.google.firebase:firebase-analytics")
+    // firebase-analytics was removed: nothing in the app logs analytics events
+    // and FCM does not need it.
 
     // FusedLocationProviderClient used directly by FallGuardService.kt for
     // background GPS polling.

@@ -85,10 +85,16 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 			sosRows.Close()
 			return nil, err
 		}
+		t.Latitude = lat
+		t.Longitude = lng
 		if alertType == "fall_detected" {
 			t.Type = "fall_detected"
 			t.Title = "Jatuh Terdeteksi"
-			t.Detail = "SOS terkirim"
+			if lat != nil && lng != nil {
+				t.Detail = fmt.Sprintf("SOS terkirim • %.5f, %.5f", *lat, *lng)
+			} else {
+				t.Detail = "SOS terkirim"
+			}
 		} else {
 			t.Type = "sos"
 			t.Title = "SOS Darurat"

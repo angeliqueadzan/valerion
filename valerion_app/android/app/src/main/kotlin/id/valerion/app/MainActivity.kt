@@ -12,11 +12,27 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        /// True between onResume and onPause: the Flutter overlay is visible,
+        /// so FallAlertActivity must not be stacked on top of it.
+        @Volatile internal var inForeground = false
+    }
+
     private val CHANNEL = "valerion/fall_guard"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyFallAlertWindowState(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inForeground = true
+    }
+
+    override fun onPause() {
+        inForeground = false
+        super.onPause()
     }
 
     // launchMode="singleTop": a second launch (tapping the fall-alert
@@ -162,8 +178,63 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
                 }
+                "syncMedReminders" -> {
+                    // Dart hands down the schedule list after every successful
+                    // GET /medications; native owns the alarms (MedReminder.kt).
+                    val raw = call.argument<List<Map<String, Any?>>>("schedules") ?: emptyList()
+                    val list = raw.mapNotNull { m ->
+                        val id = m["id"] as? String ?: return@mapNotNull null
+                        MedReminder(
+                            scheduleId = id,
+                            name = m["name"] as? String ?: "",
+                            dose = m["dose"] as? String ?: "",
+                            mealLabel = m["meal_label"] as? String ?: "",
+                            times = (m["times"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+                        )
+                    }
+                    MedReminderClient.runAsync { MedReminderScheduler.sync(applicationContext, list) }
+                    result.success(true)
+                }
+                "clearMedReminders" -> {
+                    MedReminderClient.runAsync { MedReminderScheduler.clear(applicationContext) }
+                    result.success(true)
+                }
+                "markMedReminderHandled" -> {
+                    val scheduleId = call.argument<String>("scheduleId")
+                    val slotEpochSec = (call.argument<Number>("slotEpochSec"))?.toLong()
+                    if (!scheduleId.isNullOrEmpty() && slotEpochSec != null) {
+                        MedReminderClient.runAsync {
+                            MedReminderScheduler.markHandled(applicationContext, scheduleId, slotEpochSec)
+                        }
+                        MedReminderActivity.dismissSlotIfShowing(scheduleId, slotEpochSec)
+                    }
+                    result.success(true)
+                }
+                "getHandledMedReminders" -> {
+                    MedReminderClient.runAsync {
+                        val keys = MedReminderScheduler.handledKeys(applicationContext)
+                        runOnUiThread { result.success(keys) }
+                    }
+                }
+                "canDrawOverlays" -> {
+                    // "Display over other apps": the only way Android lets the
+                    // fall alert screen appear while the phone is unlocked and
+                    // in use (home screen / another app).
+                    result.success(FallGuardService.canDrawOverlays(this))
+                }
+                "openOverlaySettings" -> {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                    result.success(true)
+                }
                 "showFallAlert" -> {
-                    FallGuardService.showFallAlert(this)
+                    val remaining = call.argument<Int>("remainingSeconds")
+                        ?: NativeFallCountdown.COUNTDOWN_SECONDS
+                    FallGuardService.showFallAlert(this, remainingSeconds = remaining)
                     result.success(true)
                 }
                 "adoptNativeFall" -> {

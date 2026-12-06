@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Silent Mode disables Vale Voice audio and medication reminder tones.
+/// Silent Mode disables Vale Voice audio and medication reminder tones only.
+/// The fall countdown alarm and the SOS are unaffected (FR-04, FR-16): an HW
+/// who does not notice a vibration would miss the cancel window.
 ///
-/// It MUST NOT disable the SOS countdown alarm — that is a deliberate safety
-/// decision (AGENTS.md <accessibility> / <sos-flow>). Consumers of this
-/// provider must never gate the SOS alarm on [isSilentMode].
+/// Native (MedReminder.kt) reads the same flag straight from the plugin's
+/// store ("FlutterSharedPreferences", key "flutter." + [_kKey]), so it applies
+/// while the Flutter engine is gone too.
 class SilentModeProvider extends ChangeNotifier {
   static const _kKey = 'valerion.silentMode';
 

@@ -60,6 +60,7 @@ func TestClientRoutesAreRegistered(t *testing.T) {
 		"PATCH /api/v1/guardian/notifications/:id/read",
 		"PATCH /api/v1/guardian/notifications/read-all",
 		"GET /api/v1/guardian/heart-warrior-location",
+		"GET /api/v1/guardian/reverse-geocode",
 		"GET /api/v1/guardian/saved-locations",
 		"POST /api/v1/guardian/saved-locations",
 		"DELETE /api/v1/guardian/saved-locations/:id",

@@ -5,6 +5,20 @@
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>
+    <!-- Native fall alert (FallAlertActivity): the starting window is already
+         the alert color, so nothing else flashes before the countdown. -->
+    <style name="FallAlertTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fall_alert_bg</item>
+        <item name="android:statusBarColor">@color/fall_alert_bg</item>
+        <item name="android:navigationBarColor">@color/fall_alert_bg</item>
+    </style>
+    <!-- Native medication reminder (MedReminderActivity). -->
+    <style name="MedReminderTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/med_reminder_bg</item>
+        <item name="android:statusBarColor">@color/med_reminder_bg</item>
+        <item name="android:navigationBarColor">@color/med_reminder_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
     <!-- Theme applied to the Android Window once Flutter has drawn. -->
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>

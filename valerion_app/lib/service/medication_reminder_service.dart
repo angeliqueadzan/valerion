@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:timezone/timezone.dart' as tz;
 
 import '../model/medication.dart';
+import 'fall_guard_service.dart';
 
-/// Schedules one daily local notification per (medication, dose time) on the
+/// Keeps one daily reminder alarm per (medication, dose time) on the
 /// Heart Warrior's own device, so the reminder fires offline and while the
 /// app is closed. Fully deterministic — no AI, no server round-trip at fire
 /// time (MedAlert module).
@@ -18,12 +21,10 @@ class MedicationReminderService {
   MedicationReminderService._();
 
   static final _plugin = FlutterLocalNotificationsPlugin();
-  static bool _initialized = false;
 
-  // Android notification channels are immutable once created, so "with
-  // sound" and "silent" need two separate channels rather than one toggled.
-  static const _channelId = 'valerion_med_reminder';
-  static const _silentChannelId = 'valerion_med_reminder_silent';
+  /// Native alarm owner (MainActivity "syncMedReminders" -> MedReminder.kt).
+  static const _native = MethodChannel('valerion/fall_guard');
+  static bool _initialized = false;
 
   static bool _silent = false;
   static List<MedicationSchedule> _lastSchedules = const [];
@@ -34,11 +35,129 @@ class MedicationReminderService {
   // while the already-scheduled reminders kept sounding (FR-25). This is a
   // scheduling cache, never the source of truth: the backend owns the schedule.
   static const _kSchedulesKey = 'valerion.medReminder.schedules';
+  static const _kHandledKey = 'valerion.medReminder.handled';
+  static const _handledRetentionMs = 48 * 3600 * 1000;
+
+  static final _firedController =
+      StreamController<({String scheduleId, DateTime slotAt})>.broadcast();
+  static final _handledController = StreamController<String>.broadcast();
+  static final Set<String> _handledCache = {};
+  static bool _bridgeBound = false;
+
+  static Stream<({String scheduleId, DateTime slotAt})> get onFired =>
+      _firedController.stream;
+  static Stream<String> get onHandled => _handledController.stream;
+
+  /// Canonical slot identifier matching MedReminderScheduler.slotKey in Kotlin.
+  static String slotKey(String scheduleId, DateTime slotAt) =>
+      '$scheduleId|${slotAt.toUtc().millisecondsSinceEpoch ~/ 60000}';
+
+  static String slotKeyFromEpochSec(String scheduleId, int slotEpochSec) =>
+      '$scheduleId|${slotEpochSec ~/ 60}';
+
+  static void ensureBridgeBound() {
+    if (_bridgeBound) return;
+    _bridgeBound = true;
+    FallGuardService.onMedReminderFired = (scheduleId, slotEpochSec, _) {
+      final slotAt = DateTime.fromMillisecondsSinceEpoch(
+        slotEpochSec * 1000,
+        isUtc: true,
+      ).toLocal();
+      _firedController.add((scheduleId: scheduleId, slotAt: slotAt));
+    };
+    FallGuardService.onMedReminderHandled = (scheduleId, slotEpochSec) {
+      final key = slotKeyFromEpochSec(scheduleId, slotEpochSec);
+      _handledCache.add(key);
+      _handledController.add(key);
+    };
+    unawaited(refreshHandledKeys());
+  }
+
+  /// Synchronous snapshot of handled slot keys in this session / synced from
+  /// native so hot checks never add extra async hops.
+  static Set<String> get handledCache => Set.unmodifiable(_handledCache);
+
+  /// Pulls handled slot keys from native storage (and local prefs) into
+  /// [_handledCache].
+  static Future<Set<String>> refreshHandledKeys() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      _handledCache
+          .addAll(_decodePrunedHandled(prefs.getString(_kHandledKey), nowMs).keys);
+    } catch (_) {}
+    try {
+      final nativeKeys =
+          await _native.invokeListMethod<String>('getHandledMedReminders');
+      if (nativeKeys != null) {
+        _handledCache.addAll(nativeKeys);
+      }
+    } catch (_) {
+      // No native side (tests, non-Android).
+    }
+    return handledCache;
+  }
+
+  /// Marks a dose slot handled across both Flutter and native Android so
+  /// neither side re-opens the reminder for the same slot, and cancels any
+  /// lingering OS notification.
+  static Future<void> markHandled(String scheduleId, DateTime slotAt) async {
+    final key = slotKey(scheduleId, slotAt);
+    _handledCache.add(key);
+    _handledController.add(key);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final map = _decodePrunedHandled(prefs.getString(_kHandledKey), nowMs);
+      map[key] = nowMs;
+      await prefs.setString(_kHandledKey, jsonEncode(map));
+    } catch (e) {
+      debugPrint('[MedReminder] handled persist failed: $e');
+    }
+    try {
+      await _native.invokeMethod('markMedReminderHandled', {
+        'scheduleId': scheduleId,
+        'slotEpochSec': slotAt.toUtc().millisecondsSinceEpoch ~/ 1000,
+      });
+    } catch (_) {
+      // No native side (tests, non-Android).
+    }
+  }
+
+  /// Returns handled slot keys: on Android refreshes from native storage first
+  /// so a slot answered while the Flutter engine was dead is never repeated.
+  static Future<Set<String>> handledKeys() async {
+    var isAndroid = false;
+    try {
+      isAndroid = Platform.isAndroid;
+    } catch (_) {}
+    if (isAndroid) {
+      return refreshHandledKeys();
+    }
+    return handledCache;
+  }
+
+  static Map<String, int> _decodePrunedHandled(String? raw, int nowMs) {
+    final out = <String, int>{};
+    if (raw == null || raw.isEmpty) return out;
+    final cutoff = nowMs - _handledRetentionMs;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        decoded.forEach((k, v) {
+          final ts = (v as num?)?.toInt() ?? 0;
+          if (ts >= cutoff) out[k.toString()] = ts;
+        });
+      }
+    } catch (_) {}
+    return out;
+  }
 
   /// Persists only the fields needed to recreate the notification; adherence
   /// history is deliberately not stored here.
   @visibleForTesting
-  static Future<void> persistSchedules(List<MedicationSchedule> schedules) async {
+  static Future<void> persistSchedules(
+      List<MedicationSchedule> schedules) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final json = schedules
@@ -59,7 +178,6 @@ class MedicationReminderService {
     }
   }
 
-  @visibleForTesting
   static Future<List<MedicationSchedule>> loadPersistedSchedules() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -114,64 +232,64 @@ class MedicationReminderService {
   /// Replaces every scheduled reminder with one per dose time in [schedules].
   /// O(n) in the number of dose times (a handful per patient). Best-effort:
   /// a scheduling failure must never break the medication screen.
+  ///
+  /// Since 2026-11-27 (problem 2) the alarms are owned natively
+  /// (MedReminder.kt): at fire time they open a full-screen reminder screen,
+  /// step aside for a fall countdown and can be re-synced by an FCM push
+  /// while Dart is not running. This method only hands the list down. Silent
+  /// Mode is read natively at fire time, so it needs no re-schedule.
   static Future<void> sync(List<MedicationSchedule> schedules) async {
     _lastSchedules = List.unmodifiable(schedules);
-    if (!await _ensureInitialized()) return;
-
+    await persistSchedules(schedules);
     try {
-      await _plugin.cancelAll();
-
-      final details = NotificationDetails(
-        android: AndroidNotificationDetails(
-          _silent ? _silentChannelId : _channelId,
-          _silent ? 'Pengingat Obat (senyap)' : 'Pengingat Obat',
-          channelDescription: 'Pengingat jadwal minum obat',
-          importance: Importance.max,
-          priority: Priority.high,
-          playSound: !_silent,
-          category: AndroidNotificationCategory.reminder,
-        ),
-      );
-
-      var id = 0;
-      for (final s in schedules) {
-        for (final hhmm in s.times) {
-          final next = nextOccurrence(hhmm, DateTime.now());
-          if (next == null) continue; // malformed slot: skip, don't crash
-          await _plugin.zonedSchedule(
-            id: id++,
-            title: 'Waktunya minum obat',
-            body: '${s.medicationName} — ${s.dose}, ${s.mealTimingLabel}',
-            // Converted to a UTC instant so no timezone database/lookup is
-            // needed. Correct while the device's UTC offset is stable
-            // (Indonesia has no DST); every app open re-syncs anyway.
-            scheduledDate: tz.TZDateTime.from(next, tz.UTC),
-            notificationDetails: details,
-            // Inexact on purpose: exact alarms need a special Android 12+
-            // permission. Doze may delay this by some minutes, well inside
-            // the backend's +-30 min on-time window.
-            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-            // Repeat every day at the same time of day.
-            matchDateTimeComponents: DateTimeComponents.time,
-          );
-        }
-      }
-      await persistSchedules(schedules);
+      await _native.invokeMethod('syncMedReminders', {
+        'schedules': [
+          for (final s in schedules)
+            {
+              'id': s.id,
+              'name': s.medicationName,
+              'dose': s.dose,
+              'meal_label': s.mealTimingLabel,
+              'times': s.times,
+            },
+        ],
+      });
     } catch (e) {
-      debugPrint('[MedReminder] sync failed: $e');
+      // No native side (tests, non-Android): reminders are simply off.
+      debugPrint('[MedReminder] native sync unavailable: $e');
+    }
+    await _clearLegacyPluginAlarms();
+  }
+
+  /// Builds before 2026-11-27 scheduled daily notifications through
+  /// flutter_local_notifications. Left alone they would fire next to the
+  /// native reminder, so they are cancelled on every sync.
+  static Future<void> _clearLegacyPluginAlarms() async {
+    if (!await _ensureInitialized()) return;
+    try {
+      await _plugin.cancelAllPendingNotifications();
+    } catch (e) {
+      debugPrint('[MedReminder] legacy cleanup failed: $e');
     }
   }
 
   /// Removes every reminder (logout: the next user must not inherit them).
   static Future<void> cancelAll() async {
     _lastSchedules = const [];
+    _handledCache.clear();
     // Clear the cache before the plugin check: even if notifications are
     // unavailable, the next account must not inherit this one's schedule.
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_kSchedulesKey);
+      await prefs.remove(_kHandledKey);
     } catch (e) {
       debugPrint('[MedReminder] cache clear failed: $e');
+    }
+    try {
+      await _native.invokeMethod('clearMedReminders');
+    } catch (e) {
+      debugPrint('[MedReminder] native clear unavailable: $e');
     }
     if (!await _ensureInitialized()) return;
     try {

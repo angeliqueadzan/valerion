@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!--
       The application id / namespace is "id.valerion.app", set in
@@ -32,12 +33,27 @@
          scheduled alarms after a reboot (the OS drops them on power-off). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Medication reminders must fire at the dose time. USE_EXACT_ALARM is
+         granted at install on Android 13+; the other covers Android 12. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+
     <!-- Required on Android 14+ (API 34) for the FallGuard fall-alert
          notification's setFullScreenIntent(): without it the system
          demotes the alert to a normal heads-up notification instead of
          waking the screen from locked/off (reports-history/bugs/kritis/
          fallguard-overlay-tidak-muncul-layar-mati.md). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+    <!-- "Display over other apps". The full-screen intent above only fires
+         with the screen off or the keyguard up; with the phone unlocked and
+         in use Android demotes it to a heads-up (observed on the A26,
+         2026-11-27). Holding this lets FallGuardService start
+         FallAlertActivity from the background in that case (Android 10+
+         background-activity-start exemption). Granted by the user in
+         Settings, never automatically. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Battery-optimization exemption for the FallGuard foreground service.
          Dart requests this directly (fall_guard_permissions.dart via
@@ -71,6 +87,44 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Native fall countdown screen for when the app is not in front
+             (FallAlertActivity.kt). Own task + excluded from recents so it
+             never brings the beranda along; red window background so the
+             first frame is already the alert. -->
+        <activity
+            android:name=".FallAlertActivity"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity="id.valerion.app.fallalert"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:screenOrientation="portrait"
+            android:theme="@style/FallAlertTheme" />
+
+        <!-- Native medication reminder screen + its alarm receiver
+             (MedReminder.kt). Same reasons as FallAlertActivity: it must
+             appear on the home screen, over other apps and on the lock
+             screen, without bringing the beranda along. -->
+        <activity
+            android:name=".MedReminderActivity"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity="id.valerion.app.medreminder"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:screenOrientation="portrait"
+            android:theme="@style/MedReminderTheme" />
+        <receiver
+            android:name=".MedReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!--
           FallGuard foreground service: fall detection (accelerometer/gyro) +
@@ -162,9 +216,15 @@
             </intent-filter>
         </receiver>
 
-        <!-- FCM: the firebase_messaging Flutter plugin's messaging service. -->
+        <!-- FCM: the firebase_messaging plugin's service, subclassed to
+             re-sync medication alarms natively on a schedule-changed push
+             (ValerionMessagingService.kt). The plugin's own declaration is
+             removed so exactly one service receives MESSAGING_EVENT. -->
         <service
             android:name="io.flutter.plugins.firebase.messaging.FlutterFirebaseMessagingService"
+            tools:node="remove" />
+        <service
+            android:name=".ValerionMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />

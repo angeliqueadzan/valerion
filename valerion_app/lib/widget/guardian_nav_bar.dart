@@ -39,21 +39,23 @@ class GuardianNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
+      decoration: const BoxDecoration(
         color: ValerionTheme.white,
-        border: Border(top: BorderSide(color: ValerionTheme.border)),
+        border: Border(
+            top: BorderSide(color: ValerionTheme.hairline, width: 0.5)),
       ),
-      padding: const EdgeInsets.only(bottom: 24, top: 8),
+      padding: const EdgeInsets.only(bottom: 12, top: 6),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
           for (var i = 0; i < items.length; i++)
-            GuardianNavItem(
-              icon: items[i].icon,
-              label: items[i].label,
-              isActive: currentIndex == i,
-              badgeCount: i == badgeTabIndex ? unreadBadgeCount : 0,
-              onTap: () => onTabSelected(i),
+            Expanded(
+              child: GuardianNavItem(
+                icon: items[i].icon,
+                label: items[i].label,
+                isActive: currentIndex == i,
+                badgeCount: i == badgeTabIndex ? unreadBadgeCount : 0,
+                onTap: () => onTabSelected(i),
+              ),
             ),
         ],
       ),
@@ -83,7 +85,7 @@ class GuardianNavItem extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -91,9 +93,9 @@ class GuardianNavItem extends StatelessWidget {
               clipBehavior: Clip.none,
               children: [
                 Icon(icon,
-                    size: 26,
+                    size: 30,
                     color: isActive
-                        ? ValerionTheme.deepTeal
+                        ? ValerionTheme.refTeal
                         : ValerionTheme.mutedText),
                 if (badgeCount > 0)
                   Positioned(
@@ -124,11 +126,11 @@ class GuardianNavItem extends StatelessWidget {
             const SizedBox(height: 2),
             Text(label,
                 style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight:
-                        isActive ? FontWeight.bold : FontWeight.w500,
+                        isActive ? FontWeight.w700 : FontWeight.w500,
                     color: isActive
-                        ? ValerionTheme.deepTeal
+                        ? ValerionTheme.refTeal
                         : ValerionTheme.mutedText)),
           ],
         ),

@@ -72,10 +72,14 @@ class MedicationProvider extends ChangeNotifier {
     return AdherenceReport.fromJson(await _api.get(q.toString()));
   }
 
-  /// Heart Warrior confirms a dose taken.
-  Future<AdherenceRecord?> recordAdherence(String scheduleId) async {
+  /// Heart Warrior confirms a dose taken. [slotAt] names the dose being
+  /// confirmed; without it the backend picks today's nearest slot.
+  Future<AdherenceRecord?> recordAdherence(String scheduleId,
+      {DateTime? slotAt}) async {
     try {
-      final resp = await _api.post('/medications/$scheduleId/adherence', {});
+      final resp = await _api.post('/medications/$scheduleId/adherence', {
+        if (slotAt != null) 'scheduled_for': slotAt.toUtc().toIso8601String(),
+      });
       return AdherenceRecord.fromJson(resp);
     } on ApiException catch (e) {
       _error = e.message;

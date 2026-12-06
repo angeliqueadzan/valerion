@@ -13,5 +13,7 @@ type ActivityItem struct {
 	Type      string    `json:"type"`
 	Title     string    `json:"title"`
 	Detail    string    `json:"detail"`
+	Latitude  *float64  `json:"latitude,omitempty"`
+	Longitude *float64  `json:"longitude,omitempty"`
 	Timestamp time.Time `json:"timestamp"`
 }

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../config/saved_location_style.dart';
 import '../../config/theme.dart';
+import '../../model/emergency.dart';
 import '../../model/saved_location.dart';
 import '../../model/today_medication.dart';
 import '../../provider/emergency_provider.dart';
@@ -18,6 +19,7 @@ import '../../service/fcm_service.dart';
 import '../../widget/guardian_nav_bar.dart';
 import '../../widget/neumorphic_widgets.dart';
 import 'activity_screen.dart';
+import 'alert_location_sheet.dart';
 import 'guardian_medication_screen.dart';
 import 'notification_screen.dart';
 import 'profile_screen.dart';
@@ -31,7 +33,8 @@ class GuardianDashboardScreen extends StatefulWidget {
       _GuardianDashboardScreenState();
 }
 
-class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
+class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
+    with WidgetsBindingObserver {
   int _tabIndex = 0;
   final _api = ApiService();
 
@@ -71,6 +74,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _refreshTimer?.cancel();
     // S-6: only unregister the hook if it is still ours — a replacement
     // dashboard (patient switch rebuilds this screen) may already have
@@ -81,21 +85,42 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
     super.dispose();
   }
 
-  /// S-6: a foreground Red Alert must refresh the emergency state right
-  /// away. Before this, fetchAlerts ran only at dashboard init and patient
-  /// switch, so the first-aid panel appeared only after reopening the app -
-  /// while the Guardian sat in the app, the panel never showed (FR-21
-  /// "sesaat setelah menerima notifikasi Red Alert").
+  /// S-6: a foreground Red or Yellow Alert must refresh the emergency state
+  /// right away, without waiting for the periodic refresh (FR-21 "sesaat
+  /// setelah menerima notifikasi Red Alert").
   void _onFcmAlert(Map<String, String> data) {
-    if (data['type'] != 'sos') return;
+    if (data['type'] != 'sos' && data['type'] != 'yellow_alert') return;
     final id = context.read<GuardianProvider>().selectedHeartWarriorId;
     if (!mounted || id == null) return;
     context.read<EmergencyProvider>().fetchAlerts(heartWarriorId: id);
   }
 
+  /// Reloads everything the Beranda shows for [heartWarriorId]. Used by
+  /// pull-to-refresh, app resume and the periodic timer.
+  Future<void> _refreshAll(String heartWarriorId) async {
+    await Future.wait([
+      context
+          .read<EmergencyProvider>()
+          .fetchAlerts(heartWarriorId: heartWarriorId),
+      _loadLocation(heartWarriorId),
+      _loadToday(heartWarriorId),
+    ]);
+  }
+
+  /// An SOS push that arrived while the app was in the background is drawn by
+  /// the OS, and onMessage never runs; without this the Red Alert panel only
+  /// appeared after the app was closed and reopened.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    final id = context.read<GuardianProvider>().selectedHeartWarriorId;
+    if (id != null) _refreshAll(id);
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     FcmService.onAlertData = _onFcmAlert;
     // Item 2: badge source. Tab-select refreshes live in _selectTab.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -106,6 +131,9 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
       if (!mounted || id == null) return;
       if (!_locLoading) _loadLocation(id);
       _loadToday(id);
+      // Safety net when a push is lost or delayed: the alert state is never
+      // older than one refresh period while the dashboard is open.
+      context.read<EmergencyProvider>().fetchAlerts(heartWarriorId: id);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final guardianProvider = context.read<GuardianProvider>();
@@ -113,7 +141,9 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
       if (!mounted) return;
       final selectedId = guardianProvider.selectedHeartWarriorId;
       if (selectedId != null) {
-        context.read<EmergencyProvider>().fetchAlerts(heartWarriorId: selectedId);
+        context
+            .read<EmergencyProvider>()
+            .fetchAlerts(heartWarriorId: selectedId);
         _loadLocation(selectedId);
         _loadToday(selectedId);
       }
@@ -163,8 +193,8 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
   /// Called from [_loadLocation] so both datasets share the 60 s refresh.
   Future<void> _loadSavedLocations(String heartWarriorId) async {
     try {
-      final resp = await _api.get(
-          '/guardian/saved-locations?heart_warrior_id=$heartWarriorId');
+      final resp = await _api
+          .get('/guardian/saved-locations?heart_warrior_id=$heartWarriorId');
       final list = resp['data'] as List? ?? const [];
       if (!mounted || _locForHwId != heartWarriorId) return;
       setState(() {
@@ -194,9 +224,8 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
       _todayError = null;
     });
     try {
-      final status = await context
-          .read<MedicationProvider>()
-          .fetchToday(heartWarriorId);
+      final status =
+          await context.read<MedicationProvider>().fetchToday(heartWarriorId);
       if (!mounted || _todayForHwId != heartWarriorId) return;
       setState(() {
         _todayStatus = status;
@@ -226,7 +255,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
             ? Center(
                 child: guardianProvider.loading
                     ? const CircularProgressIndicator(
-                        color: ValerionTheme.deepTeal)
+                        color: ValerionTheme.refTeal)
                     : const Text(
                         'Belum ada Heart Warrior yang terhubung.',
                         style: TextStyle(
@@ -242,7 +271,10 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
                         _buildBerandaTab(guardianProvider, selectedId),
                         ActivityScreen(
                             key: _activityKey, heartWarriorId: selectedId),
-                        NotificationScreen(key: _inboxKey),
+                        NotificationScreen(
+                          key: _inboxKey,
+                          onOpenBeranda: () => _selectTab(0),
+                        ),
                         ProfileScreen(
                           hwName: guardianProvider.selected?.fullName,
                           hwLinked: guardianProvider.heartWarriors.isNotEmpty,
@@ -274,23 +306,33 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
       children: [
         _buildHeader(guardianProvider),
         Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                if (activeRedAlerts.isNotEmpty)
-                  _buildFirstAidPanel(activeRedAlerts.first, guardianProvider),
-                if (activeYellowAlerts.isNotEmpty)
-                  _buildYellowAlertBanner(
-                      activeYellowAlerts.first, guardianProvider),
-                _buildStatusCard(isPatientSafe),
-                const SizedBox(height: 16),
-                _buildLocationCard(heartWarriorId),
-                const SizedBox(height: 16),
-                _buildMedicationTodayCard(guardianProvider, heartWarriorId),
-                const SizedBox(height: 16),
-                _buildActivityList(),
-              ],
+          // Pull down to reload alerts, location and today's doses on demand.
+          child: RefreshIndicator(
+            color: ValerionTheme.refTeal,
+            onRefresh: () => _refreshAll(heartWarriorId),
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  if (activeRedAlerts.isNotEmpty)
+                    _buildFirstAidPanel(
+                        activeRedAlerts.first, guardianProvider),
+                  if (activeYellowAlerts.isNotEmpty)
+                    _buildYellowAlertBanner(
+                        activeYellowAlerts.first, guardianProvider),
+                  if (activeRedAlerts.isEmpty &&
+                      activeYellowAlerts.isEmpty) ...[
+                    _buildStatusCard(isPatientSafe),
+                    const SizedBox(height: 16),
+                  ],
+                  _buildLocationCard(heartWarriorId),
+                  const SizedBox(height: 16),
+                  _buildMedicationTodayCard(guardianProvider, heartWarriorId),
+                  const SizedBox(height: 16),
+                  _buildActivityList(heartWarriorId),
+                ],
+              ),
             ),
           ),
         ),
@@ -300,39 +342,49 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
 
   Widget _buildHeader(GuardianProvider guardianProvider) {
     final battery = _hwLocation?.batteryLevel;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-      color: ValerionTheme.refNavy,
+    final low = battery != null && battery <= 15;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 20, 20, 8),
       child: Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Valerion Guardian',
+                const Text('Memantau',
                     style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white)),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w500,
+                        color: ValerionTheme.mutedText)),
                 _buildPatientSelector(guardianProvider),
               ],
             ),
           ),
           const SizedBox(width: 12),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(20)),
+              color: ValerionTheme.white,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: ValerionTheme.softShadow,
+            ),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.battery_std, color: Colors.white, size: 20),
-                const SizedBox(width: 8),
+                Icon(
+                    low
+                        ? Icons.battery_alert_rounded
+                        : Icons.battery_full_rounded,
+                    color: low
+                        ? ValerionTheme.refCoralDeep
+                        : ValerionTheme.sageGreen,
+                    size: 26),
+                const SizedBox(width: 6),
                 Text(battery == null ? '-' : '$battery%',
                     style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white)),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: ValerionTheme.darkText)),
               ],
             ),
           ),
@@ -346,26 +398,29 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
   /// of 3) when there's more than one.
   Widget _buildPatientSelector(GuardianProvider guardianProvider) {
     final warriors = guardianProvider.heartWarriors;
+    const nameStyle = TextStyle(
+        fontSize: 32,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.5,
+        color: ValerionTheme.darkText);
     if (warriors.length <= 1) {
-      return Text('Memantau: ${_patientDisplayName(guardianProvider)}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style:
-              TextStyle(fontSize: 18, color: Colors.white.withValues(alpha: 0.8)));
+      return Text(_patientDisplayName(guardianProvider),
+          maxLines: 1, overflow: TextOverflow.ellipsis, style: nameStyle);
     }
     return DropdownButtonHideUnderline(
       child: DropdownButton<String>(
         value: guardianProvider.selectedHeartWarriorId,
-        dropdownColor: ValerionTheme.refNavy,
-        iconEnabledColor: Colors.white,
-        style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: Colors.white.withValues(alpha: 0.9)),
+        isExpanded: true,
+        dropdownColor: ValerionTheme.white,
+        borderRadius: BorderRadius.circular(20),
+        iconEnabledColor: ValerionTheme.refTeal,
+        iconSize: 32,
+        style: nameStyle,
         items: warriors
             .map((h) => DropdownMenuItem(
                   value: h.heartWarriorId,
-                  child: Text('Memantau: ${h.fullName}'),
+                  child: Text(h.fullName,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
                 ))
             .toList(),
         onChanged: (id) {
@@ -453,8 +508,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
             width: double.infinity,
             child: ElevatedButton.icon(
               onPressed: () {
-                context.read<EmergencyProvider>().acknowledgeAlert(
-                    alert.id,
+                context.read<EmergencyProvider>().acknowledgeAlert(alert.id,
                     heartWarriorId: guardianProvider.selectedHeartWarriorId);
               },
               icon: const Icon(Icons.check_circle),
@@ -472,40 +526,94 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
     );
   }
 
-  Widget _buildYellowAlertBanner(alert, GuardianProvider guardianProvider) {
-    // White text on warningYellow measured 2.20:1 — a severe WCAG fail on a
-    // mid-severity emergency banner. darkText on warningYellow measures
-    // 6.72:1 (WCAG relative-luminance formula, verified). A visible border
-    // also gives the banner a defined tactile edge instead of a flat color
-    // block (reports-history/audit/2026-09-11_23-06_senior-friendly-ui-review.md).
+  Widget _buildYellowAlertBanner(
+      EmergencyAlert alert, GuardianProvider guardianProvider) {
+    final symptom = alert.symptomReported.trim();
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: ValerionTheme.warningYellow,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: ValerionTheme.darkText, width: 2),
+        color: const Color(0xFFFEF3C7),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFD99A00), width: 1),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.warning_amber_rounded,
-              color: ValerionTheme.darkText, size: 32),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('YELLOW ALERT',
-                    style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: ValerionTheme.darkText)),
-                Text(
-                    '${_patientDisplayName(guardianProvider)} melaporkan gejala pra-sinkop',
-                    style: const TextStyle(
-                        fontSize: 14, color: ValerionTheme.darkText)),
-              ],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFDE68A),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.warning_amber_rounded,
+                    color: Color(0xFF92400E), size: 28),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('YELLOW ALERT',
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: ValerionTheme.darkText)),
+                    const SizedBox(height: 2),
+                    Text(
+                        '${_patientDisplayName(guardianProvider)} melaporkan gejala pra-sinkop',
+                        style: const TextStyle(
+                            fontSize: 15,
+                            height: 1.35,
+                            color: ValerionTheme.darkText)),
+                    if (symptom.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Keluhan: "$symptom"',
+                        style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                            color: ValerionTheme.darkText),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                try {
+                  await context.read<EmergencyProvider>().acknowledgeAlert(
+                      alert.id,
+                      heartWarriorId: guardianProvider.selectedHeartWarriorId);
+                } catch (_) {
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text('Gagal menandai peringatan. Coba lagi.')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.check_circle_outline, size: 20),
+              label: const Text('TANDAI SUDAH DICEK',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(64, 48),
+                backgroundColor: ValerionTheme.white,
+                foregroundColor: ValerionTheme.darkText,
+                side: const BorderSide(color: Color(0xFFD99A00), width: 1.2),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+              ),
             ),
           ),
         ],
@@ -518,8 +626,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
     // the white 22px-bold title clears 3:1 and the darkText subtitle ~4.6:1.
     // On the danger (coral) branch the subtitle stays white for the same
     // reason — darkText on coralRed is only ~3.7:1.
-    final subtitleColor =
-        isPatientSafe ? ValerionTheme.darkText : Colors.white;
+    final subtitleColor = isPatientSafe ? ValerionTheme.darkText : Colors.white;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(24),
@@ -594,56 +701,55 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
       badgeText = 'Terakhir dilihat ${_relativeTime(loc.updatedAt)}';
       badgeColor = ValerionTheme.warningYellow;
     }
-     return Container(
-       width: double.infinity,
-       decoration: BoxDecoration(
-         color: ValerionTheme.white,
-         borderRadius: BorderRadius.circular(16),
-         boxShadow: ValerionTheme.neumorphicShadow,
-       ),
-       child: Column(
-         children: [
-           Padding(
-             padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-             child: Row(
-               children: [
-                 const Icon(Icons.location_on,
-                     color: ValerionTheme.deepTeal, size: 24),
-                 const SizedBox(width: 8),
-                 const Expanded(
-                     child: Text('Lokasi Real-time',
-                         style: TextStyle(
-                             fontSize: 18,
-                             fontWeight: FontWeight.bold,
-                             color: ValerionTheme.darkText))),
-                 Text(badgeText,
-                     style: TextStyle(
-                         fontSize: 14,
-                         fontWeight: FontWeight.w500,
-                         color: badgeColor)),
-               ],
-             ),
-           ),
-            Container(
-              decoration: BoxDecoration(
-                color: ValerionTheme.sageGreen.withValues(alpha: 0.1),
-                borderRadius:
-                    const BorderRadius.vertical(bottom: Radius.circular(16)),
-              ),
-              child: _buildLocationBody(loc),
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: ValerionTheme.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: ValerionTheme.neumorphicShadow,
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+            child: Row(
+              children: [
+                const Icon(Icons.location_on,
+                    color: ValerionTheme.refTeal, size: 24),
+                const SizedBox(width: 8),
+                const Expanded(
+                    child: Text('Lokasi Real-time',
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: ValerionTheme.darkText))),
+                Text(badgeText,
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: badgeColor)),
+              ],
             ),
-         ],
-       ),
-     );
-   }
+          ),
+          Container(
+            decoration: const BoxDecoration(
+              color: ValerionTheme.white,
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(16)),
+            ),
+            child: _buildLocationBody(loc),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildLocationBody(HWLocation? loc) {
     final saved = _savedLocations;
     if (_locLoading && loc == null && saved.isEmpty) {
       return const SizedBox(
         height: 160,
         child: Center(
-            child:
-                CircularProgressIndicator(color: ValerionTheme.deepTeal)),
+            child: CircularProgressIndicator(color: ValerionTheme.refTeal)),
       );
     }
     if (_locError != null) {
@@ -662,8 +768,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.location_off,
-                color: ValerionTheme.mutedText, size: 40),
+            Icon(Icons.location_off, color: ValerionTheme.mutedText, size: 40),
             SizedBox(height: 8),
             Text('Lokasi belum tersedia',
                 style: TextStyle(
@@ -671,8 +776,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
                     fontWeight: FontWeight.w500,
                     color: ValerionTheme.darkText)),
             Text('HW belum mengirim lokasi',
-                style: TextStyle(
-                    fontSize: 14, color: ValerionTheme.mutedText)),
+                style: TextStyle(fontSize: 14, color: ValerionTheme.mutedText)),
           ],
         ),
       );
@@ -692,37 +796,36 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
           height: 160,
           width: double.infinity,
           child: GoogleMap(
-              key: ValueKey(_locForHwId),
-              initialCameraPosition:
-                  CameraPosition(target: target, zoom: 16),
-              markers: {
-                if (loc != null)
-                  Marker(
-                      markerId: const MarkerId('hw'),
-                      position: target,
-                      infoWindow: InfoWindow(
-                          title: _patientDisplayName(
-                              context.read<GuardianProvider>()))),
-                // FR-24: category-coloured markers, built-in hues only.
-                for (final l in saved)
-                  Marker(
-                      markerId: MarkerId('loc_${l.id}'),
-                      position: LatLng(l.latitude, l.longitude),
-                      icon: BitmapDescriptor.defaultMarkerWithHue(
-                          savedLocationHue(l.category)),
-                      infoWindow: InfoWindow(
-                          title: l.name,
-                          snippet: savedLocationLabel(l.category))),
-              },
-              liteModeEnabled: true,
-              zoomControlsEnabled: false,
-              myLocationButtonEnabled: false,
-              myLocationEnabled: false,
-              scrollGesturesEnabled: false,
-              rotateGesturesEnabled: false,
-              tiltGesturesEnabled: false,
-              zoomGesturesEnabled: false,
-            ),
+            key: ValueKey(_locForHwId),
+            initialCameraPosition: CameraPosition(target: target, zoom: 16),
+            markers: {
+              if (loc != null)
+                Marker(
+                    markerId: const MarkerId('hw'),
+                    position: target,
+                    infoWindow: InfoWindow(
+                        title: _patientDisplayName(
+                            context.read<GuardianProvider>()))),
+              // FR-24: category-coloured markers, built-in hues only.
+              for (final l in saved)
+                Marker(
+                    markerId: MarkerId('loc_${l.id}'),
+                    position: LatLng(l.latitude, l.longitude),
+                    icon: BitmapDescriptor.defaultMarkerWithHue(
+                        savedLocationHue(l.category)),
+                    infoWindow: InfoWindow(
+                        title: l.name,
+                        snippet: savedLocationLabel(l.category))),
+            },
+            liteModeEnabled: true,
+            zoomControlsEnabled: false,
+            myLocationButtonEnabled: false,
+            myLocationEnabled: false,
+            scrollGesturesEnabled: false,
+            rotateGesturesEnabled: false,
+            tiltGesturesEnabled: false,
+            zoomGesturesEnabled: false,
+          ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
@@ -770,10 +873,10 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
                 onPressed: () => _openDirections(loc),
                 icon: const Icon(Icons.directions, size: 24),
                 label: const Text('NAVIGASI KE LOKASI HW',
-                    style: TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.bold)),
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: ValerionTheme.deepTeal,
+                  backgroundColor: ValerionTheme.refTeal,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12)),
@@ -789,23 +892,19 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
   /// Dipakai Guardian saat perlu cepat mencapai HW (mis. lansia kabur) —
   /// URL `dir` langsung menawarkan rute, bukan sekadar pin.
   Future<void> _openDirections(HWLocation loc) async {
-    final uri = Uri.parse(
-        'https://www.google.com/maps/dir/?api=1'
+    final uri = Uri.parse('https://www.google.com/maps/dir/?api=1'
         '&destination=${loc.latitude},${loc.longitude}'
         '&travelmode=driving');
     try {
-      final ok = await launchUrl(uri,
-          mode: LaunchMode.externalApplication);
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!ok && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content:
-                Text('Tidak bisa membuka Google Maps.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Tidak bisa membuka Google Maps.')));
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content:
-                Text('Tidak bisa membuka Google Maps.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Tidak bisa membuka Google Maps.')));
       }
     }
   }
@@ -856,7 +955,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
       icon = Icons.check_circle_outline;
     } else {
       summary = '${st.taken} dari ${st.total} dosis sudah diminum';
-      accent = ValerionTheme.deepTeal;
+      accent = ValerionTheme.refTeal;
       icon = Icons.medication;
     }
 
@@ -935,7 +1034,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
     if (mounted) _loadToday(heartWarriorId);
   }
 
-  Widget _buildActivityList() {
+  Widget _buildActivityList(String heartWarriorId) {
     final emergency = context.watch<EmergencyProvider>();
     final allAlerts = emergency.alerts;
 
@@ -953,7 +1052,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
             padding: EdgeInsets.fromLTRB(20, 16, 20, 12),
             child: Row(
               children: [
-                Icon(Icons.timeline, color: ValerionTheme.deepTeal, size: 24),
+                Icon(Icons.timeline, color: ValerionTheme.refTeal, size: 24),
                 SizedBox(width: 8),
                 Text('Aktivitas Hari Ini',
                     style: TextStyle(
@@ -967,91 +1066,134 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen> {
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 4, 20, 20),
               child: Text('Belum ada aktivitas.',
-                  style: TextStyle(
-                      fontSize: 16, color: ValerionTheme.mutedText)),
+                  style:
+                      TextStyle(fontSize: 16, color: ValerionTheme.mutedText)),
             ),
           ...allAlerts.map((a) {
             final isDanger = a.isRedAlert;
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              decoration: BoxDecoration(
-                border: Border(
-                    top: BorderSide(
-                        color: ValerionTheme.border.withValues(alpha: 0.5))),
-                color: isDanger
-                    ? ValerionTheme.coralRed.withValues(alpha: 0.05)
+            final hasLoc = a.latitude != null && a.longitude != null;
+            final nearby = hasLoc
+                ? findNearbySavedLocation(
+                    a.latitude!, a.longitude!, _savedLocations)
+                : null;
+            final timeLabel = formatAlertTimestamp(a.createdAt);
+            final locHint = nearby != null
+                ? 'Dekat ${nearby.name}'
+                : hasLoc
+                    ? '${a.latitude!.toStringAsFixed(4)}, ${a.longitude!.toStringAsFixed(4)}'
+                    : null;
+
+            return InkWell(
+              onTap: () => showSosLocationDetailSheet(
+                context,
+                title: a.alertLabel,
+                status: a.status,
+                createdAtLabel: timeLabel,
+                isRedAlert: a.isRedAlert,
+                isYellowAlert: a.isYellowAlert,
+                latitude: a.latitude,
+                longitude: a.longitude,
+                batteryLevel: a.batteryLevel,
+                symptomReported: a.symptomReported,
+                savedLocations: _savedLocations,
+                onAcknowledge: a.status == 'active'
+                    ? () => context.read<EmergencyProvider>().acknowledgeAlert(
+                        a.id,
+                        heartWarriorId: heartWarriorId)
                     : null,
               ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isDanger
-                          ? ValerionTheme.coralRed
-                          : a.isYellowAlert
-                              ? ValerionTheme.warningYellow
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                decoration: BoxDecoration(
+                  border: Border(
+                      top: BorderSide(
+                          color: ValerionTheme.border.withValues(alpha: 0.5))),
+                  color: isDanger
+                      ? ValerionTheme.coralRed.withValues(alpha: 0.05)
+                      : null,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: isDanger
+                            ? ValerionTheme.coralRed
+                            : a.isYellowAlert
+                                ? ValerionTheme.warningYellow
+                                : ValerionTheme.sageGreen
+                                    .withValues(alpha: 0.15),
+                      ),
+                      child: Icon(
+                        isDanger
+                            ? Icons.warning
+                            : a.isYellowAlert
+                                ? Icons.warning_amber_rounded
+                                : Icons.check_circle,
+                        color: isDanger
+                            ? Colors.white
+                            : a.isYellowAlert
+                                ? Colors.white
+                                : ValerionTheme.sageGreen,
+                        size: 24,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            a.alertLabel,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: isDanger
+                                  ? ValerionTheme.coralRed
+                                  : ValerionTheme.darkText,
+                            ),
+                          ),
+                          Text(
+                            locHint == null
+                                ? timeLabel
+                                : '$timeLabel • $locHint',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 14, color: ValerionTheme.mutedText),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (a.status == 'active')
+                      Container(
+                        margin: const EdgeInsets.only(right: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: isDanger
+                              ? ValerionTheme.coralRed.withValues(alpha: 0.15)
                               : ValerionTheme.sageGreen.withValues(alpha: 0.15),
-                    ),
-                    child: Icon(
-                      isDanger
-                          ? Icons.warning
-                          : a.isYellowAlert
-                              ? Icons.warning_amber_rounded
-                              : Icons.check_circle,
-                      color: isDanger
-                          ? Colors.white
-                          : a.isYellowAlert
-                              ? Colors.white
-                              : ValerionTheme.sageGreen,
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          a.alertLabel,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          'Aktif',
                           style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                             color: isDanger
                                 ? ValerionTheme.coralRed
-                                : ValerionTheme.darkText,
+                                : ValerionTheme.sageGreen,
                           ),
                         ),
-                        Text(a.createdAt,
-                            style: const TextStyle(
-                                fontSize: 14, color: ValerionTheme.mutedText)),
-                      ],
-                    ),
-                  ),
-                  if (a.status == 'active')
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: isDanger
-                            ? ValerionTheme.coralRed.withValues(alpha: 0.15)
-                            : ValerionTheme.sageGreen.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Text(
-                        a.status,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: isDanger
-                              ? ValerionTheme.coralRed
-                              : ValerionTheme.sageGreen,
-                        ),
-                      ),
-                    ),
-                ],
+                    const Icon(Icons.chevron_right,
+                        color: ValerionTheme.mutedText),
+                  ],
+                ),
               ),
             );
           }),

@@ -29,6 +29,7 @@ import android.os.Build
 object NotificationChannels {
     const val ALERTS = "valerion_alerts_v2"
     const val YELLOW = "valerion_yellow"
+    const val INFO = "valerion_info"
 
     fun ensureDefaults(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -40,6 +41,23 @@ object NotificationChannels {
         // older build must not prevent the yellow channel from being created.
         createAlerts(manager)
         createYellow(manager)
+        createInfo(manager)
+    }
+
+    // "Good to know" pushes for the Guardian (the patient logged out or turned
+    // location off): visible in the shade with the ordinary notification
+    // sound, never the SOS alarm and never a heads-up.
+    private fun createInfo(manager: NotificationManager) {
+        if (manager.getNotificationChannel(INFO) != null) return
+        val channel = NotificationChannel(
+            INFO,
+            "Info Heart Warrior",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Pemberitahuan status, mis. Heart Warrior keluar atau mematikan lokasi."
+            enableVibration(false)
+        }
+        manager.createNotificationChannel(channel)
     }
 
     private fun createAlerts(manager: NotificationManager) {

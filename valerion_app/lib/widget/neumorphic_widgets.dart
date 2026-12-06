@@ -128,19 +128,19 @@ class NeumorphicButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
+    // Shadow outside the ripple Material so it is not clipped to a square.
+    return Container(
+      decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        child: Ink(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: ValerionTheme.white,
-            borderRadius: BorderRadius.circular(radius),
-            boxShadow: ValerionTheme.neumorphicShadow,
-          ),
-          child: child,
+        boxShadow: ValerionTheme.neumorphicShadow,
+      ),
+      child: Material(
+        color: ValerionTheme.white,
+        borderRadius: BorderRadius.circular(radius),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
         ),
       ),
     );

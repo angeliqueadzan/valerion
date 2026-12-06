@@ -2,4 +2,11 @@
     <!-- The Flutter tool needs INTERNET on debug/profile for hot reload and
          Observatory. -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Debug builds only: the dev backend is plain http (10.0.2.2 from the
+         emulator). Dart's HTTP client ignores Android's cleartext policy, but
+         the NATIVE calls (one-tap SOS widget, FallGuard fallback, watchdog,
+         status notices) use HttpURLConnection, which refuses http by default
+         on API 28+. Release keeps the default, so production must use https. -->
+    <application android:usesCleartextTraffic="true" />
 </manifest>

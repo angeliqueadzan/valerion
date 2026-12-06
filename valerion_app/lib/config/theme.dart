@@ -53,7 +53,8 @@ class ValerionTheme {
   static const Color otpBlueDark = Color(0xFF356071);
 
   // --- Neutrals -----------------------------------------------------------
-  static const Color softWhite = Color(0xFFF1F3F5);
+  // iOS "grouped background" grey: white cards read as a clean layer on it.
+  static const Color softWhite = Color(0xFFF2F2F7);
   static const Color white = Color(0xFFFFFFFF);
   static const Color darkText = Color(0xFF1F2933);
   // Darkened from 0xFF6B7785 (4.10:1 on softWhite — fails WCAG AA 4.5:1).
@@ -63,14 +64,24 @@ class ValerionTheme {
   static const Color mutedText = Color(0xFF54606D);
   static const Color placeholder = Color(0xFFB4BDC6);
   static const Color border = Color(0xFFDCE1E6);
+  // iOS-style separator (hairline) and a second accent for tinted icon tiles.
+  static const Color hairline = Color(0x293C3C43);
+  static const Color accentAmber = Color(0xFFC77700);
 
   // --- Shadows ----------------------------------------------------------
   // Flat soft card shadow matching the reference mockups. Replaces the old
   // double neumorphic shadow (2026-10-09 reskin); the constant name is kept
   // stable so the 14 call sites need no change.
+  // Cards sit flat on the grey page. This is a 0.5 px outline, not a shadow
+  // (blur 0): it keeps the edge of a white card readable on the grey page for
+  // every existing call site without lifting it. Only overlays (dialogs,
+  // sheets) are elevated; a shadow on every card elevates nothing.
   static const List<BoxShadow> neumorphicShadow = [
-    BoxShadow(color: Color(0x14000000), blurRadius: 16, offset: Offset(0, 4)),
+    BoxShadow(color: Color(0x293C3C43), blurRadius: 0, spreadRadius: 0.5),
   ];
+
+  /// Hairline outline for flat white cards on the grey page background.
+  static Border get cardBorder => Border.all(color: hairline, width: 0.5);
 
   /// Alias with the new-style name; prefer this in new code.
   static const List<BoxShadow> softShadow = neumorphicShadow;
@@ -91,6 +102,7 @@ class ValerionTheme {
       filled: true,
       fillColor: white,
       hintStyle: const TextStyle(color: placeholder, fontSize: 18),
+      labelStyle: const TextStyle(color: mutedText, fontSize: 16),
       contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(20),
@@ -112,28 +124,135 @@ class ValerionTheme {
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: ColorScheme.fromSeed(
-        seedColor: deepTeal,
-        primary: deepTeal,
-        error: coralRed,
+        seedColor: refTeal,
+        primary: refTeal,
+        surface: white,
+        error: coralRedDark,
       ),
       scaffoldBackgroundColor: softWhite,
       fontFamily: 'Roboto',
     );
+    const pillRadius = 16.0;
     return base.copyWith(
+      // Larger default body text: this app is used by elderly people.
+      // Keep .apply() AFTER .copyWith() (and set color explicitly) so M3
+      // TextField (bodyLarge) and DefaultTextStyle (bodyMedium) never lose
+      // darkText and fall back to white text on white input boxes.
+      textTheme: base.textTheme
+          .copyWith(
+            bodyLarge: base.textTheme.bodyLarge
+                ?.copyWith(fontSize: 18, height: 1.35, color: darkText),
+            bodyMedium: base.textTheme.bodyMedium
+                ?.copyWith(fontSize: 17, height: 1.35, color: darkText),
+            labelLarge: base.textTheme.labelLarge?.copyWith(
+                fontSize: 18, fontWeight: FontWeight.w600, color: darkText),
+          )
+          .apply(bodyColor: darkText, displayColor: darkText),
+      // iOS look: light bar, centered bold title, chevron back button. The bar
+      // is the same colour as the page so content, not chrome, carries weight.
       appBarTheme: const AppBarTheme(
-        backgroundColor: deepTeal,
-        foregroundColor: white,
+        backgroundColor: softWhite,
+        foregroundColor: darkText,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: true,
+        toolbarHeight: 64,
+        titleTextStyle: TextStyle(
+            fontSize: 22, fontWeight: FontWeight.w700, color: darkText),
+        iconTheme: IconThemeData(color: refTeal, size: 28),
+        actionsIconTheme: IconThemeData(color: refTeal, size: 28),
       ),
+      actionIconTheme: ActionIconThemeData(
+        backButtonIconBuilder: (_) =>
+            const Icon(Icons.arrow_back_ios_new_rounded, size: 26),
+      ),
+      // Swipe-back and the iOS slide transition on Android.
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {
+        TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+      }),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: deepTeal,
+          backgroundColor: refTeal,
           foregroundColor: white,
-          // NFR-04 accessibility: comfortable minimum target for elderly users.
-          minimumSize: const Size(64, 52),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          disabledBackgroundColor: placeholder,
+          elevation: 0,
+          // NFR-04 accessibility: large target for elderly users.
+          minimumSize: const Size(64, 60),
+          textStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(pillRadius)),
         ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: refTeal,
+          foregroundColor: white,
+          minimumSize: const Size(64, 60),
+          textStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(pillRadius)),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: refTeal,
+          minimumSize: const Size(64, 60),
+          side: const BorderSide(color: refTeal, width: 1.5),
+          textStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(pillRadius)),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: refTeal,
+          minimumSize: const Size(64, 56),
+          textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        titleTextStyle: const TextStyle(
+            fontSize: 24, fontWeight: FontWeight.w700, color: darkText),
+        contentTextStyle:
+            const TextStyle(fontSize: 19, height: 1.4, color: darkText),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        clipBehavior: Clip.antiAlias,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF1C1C1E),
+        contentTextStyle: const TextStyle(fontSize: 17, color: white),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      ),
+      cardTheme: CardThemeData(
+        color: white,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      ),
+      dividerTheme:
+          const DividerThemeData(color: hairline, thickness: 0.5, space: 0.5),
+      switchTheme: SwitchThemeData(
+        thumbColor: const WidgetStatePropertyAll(white),
+        trackColor: WidgetStateProperty.resolveWith((s) =>
+            s.contains(WidgetState.selected) ? refTeal : const Color(0xFFD1D1D6)),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
     );
   }

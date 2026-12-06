@@ -68,13 +68,14 @@ class NativeFallDetectorParityTest {
      * the detector's own behaviour: it schedules its stillness timer exactly
      * when it accepts an impact.
      */
-    private fun verdict(ep: Episode): String {
+    private fun verdict(ep: Episode, freeFallGate: Boolean = false): String {
         val scheduler = FakeScheduler()
         var confirmed = false
         val detector = NativeFallDetector(
             clockMs = { scheduler.nowMs },
             scheduler = scheduler,
-            onFallSuspected = { confirmed = true }
+            onFallSuspected = { confirmed = true },
+            freeFallGateEnabled = { freeFallGate },
         )
         for (s in ep.samples) {
             scheduler.advanceTo(s.t)
@@ -230,5 +231,36 @@ class NativeFallDetectorParityTest {
             (0 until 11 * 50).map { s(220 + it * 20L, 1.0f, 0f) }
         )
         assertEquals("confirmed", verdict(ep))
+    }
+
+    // Free-fall gate (problem 3, 2026-11-27, default OFF). Same inputs and
+    // expectations as test/free_fall_gate_test.dart on the Dart side.
+
+    private fun freeFall(from: Long, ms: Long) =
+        (0..ms step 20).map { s(from + it, 0.2f, 2f) }
+
+    private val setDown get() = episode(rest(0, 1), listOf(s(1000, 3.0f, 2f)), rest(1020, 11))
+    private val drop get() = episode(rest(0, 1), freeFall(1000, 400), listOf(s(1420, 4.0f, 2f)), rest(1440, 11))
+
+    @Test
+    fun freeFallGateOff_keepsBaseline() {
+        assertEquals("confirmed", verdict(setDown))
+    }
+
+    @Test
+    fun freeFallGateOn_rejectsImpactWithoutFreeFall() {
+        assertEquals("no_impact", verdict(setDown, freeFallGate = true))
+    }
+
+    @Test
+    fun freeFallGateOn_confirmsImpactAfterFreeFall() {
+        assertEquals("confirmed", verdict(drop, freeFallGate = true))
+    }
+
+    @Test
+    fun freeFallTracker_shortDropDoesNotQualify() {
+        val f = FreeFallTracker()
+        for (t in 0L..140L step 20) f.add(t, 0.3)
+        assertEquals(false, f.confirmsImpact(160))
     }
 }

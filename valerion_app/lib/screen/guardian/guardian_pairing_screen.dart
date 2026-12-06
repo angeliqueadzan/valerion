@@ -126,7 +126,7 @@ class _GuardianPairingScreenState extends State<GuardianPairingScreen> {
             ),
             Expanded(
               child: _checkingStatus
-                  ? const Center(child: CircularProgressIndicator(color: ValerionTheme.deepTeal))
+                  ? const Center(child: CircularProgressIndicator(color: ValerionTheme.refTeal))
                   : Center(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -140,7 +140,7 @@ class _GuardianPairingScreenState extends State<GuardianPairingScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.link, size: 56, color: ValerionTheme.deepTeal),
+                              const Icon(Icons.link, size: 56, color: ValerionTheme.refTeal),
                               const SizedBox(height: 16),
                               const Text(
                                 'Masukkan kode dari Heart Warrior Anda',
@@ -159,7 +159,7 @@ class _GuardianPairingScreenState extends State<GuardianPairingScreen> {
                                   textAlign: TextAlign.center,
                                   textCapitalization: TextCapitalization.characters,
                                   maxLength: 6,
-                                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, letterSpacing: 6, color: ValerionTheme.deepTeal),
+                                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, letterSpacing: 6, color: ValerionTheme.refTeal),
                                   decoration: const InputDecoration(
                                     counterText: '',
                                     hintText: 'ABC123',

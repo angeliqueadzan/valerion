@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ValerionTheme.refCoralDeep (lib/config/theme.dart). -->
+    <color name="fall_alert_bg">#FFC73E3E</color>
+    <!-- ValerionTheme.softWhite: medication reminder background. -->
+    <color name="med_reminder_bg">#FFF2F2F7</color>
+</resources>

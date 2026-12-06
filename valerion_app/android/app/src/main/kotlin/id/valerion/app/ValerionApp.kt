@@ -10,5 +10,6 @@ class ValerionApp : Application() {
     override fun onCreate() {
         super.onCreate()
         NotificationChannels.ensureDefaults(this)
+        LocationWatchdog.register(this)
     }
 }

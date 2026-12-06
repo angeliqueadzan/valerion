@@ -2,6 +2,7 @@ package id.valerion.app
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
@@ -42,6 +43,7 @@ class NativeFallCountdown(
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var ringtone: Ringtone? = null
+    private var siren: MediaPlayer? = null
 
     private var active = false
     private var dispatched = false
@@ -58,19 +60,30 @@ class NativeFallCountdown(
         this.detectedAtWallMs = detectedAtWallMs
         deadlineElapsedMs = SystemClock.elapsedRealtime() + COUNTDOWN_SECONDS * 1000L
 
-        FallGuardService.showFallAlert(context, withCancelAction = true)
+        FallGuardService.showFallAlert(context, withCancelAction = true, remainingSeconds = COUNTDOWN_SECONDS)
         startAlarm()
         handler.postDelayed(expiryTask, COUNTDOWN_SECONDS * 1000L)
     }
 
-    /** User pressed "SAYA BAIK-BAIK SAJA". No-op once the SOS is already going out (F2). */
-    fun cancelByUser() {
-        if (!active || dispatched) return
+    /**
+     * User pressed "SAYA BAIK-BAIK SAJA". No-op once the SOS is already going
+     * out (F2). Returns whether the countdown was actually cancelled.
+     */
+    fun cancelByUser(): Boolean {
+        if (!active || dispatched) return false
         val detectedAt = detectedAtWallMs
         stopAll()
         worker.execute {
             NativeSosClient.sendFallCancelled(context, Instant.ofEpochMilli(detectedAt).toString())
         }
+        return true
+    }
+
+    /** "KIRIM SOS SEKARANG" on the native alert screen: expire now. */
+    fun sendNow() {
+        if (!active || dispatched) return
+        handler.removeCallbacks(expiryTask)
+        expire()
     }
 
     /**
@@ -141,6 +154,43 @@ class NativeFallCountdown(
     }
 
     private fun startAlarm() {
+        // The fall alarm ignores the app's Silent Mode (FR-04, FR-16).
+        playRingtone()
+        try {
+            vibrator()?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 500, 200, 500), 0))
+        } catch (e: Exception) {
+            // No vibrator — audio alone is fine.
+        }
+    }
+
+    /**
+     * Same siren as the Dart path (assets/audio/fall_alarm.wav, copied to
+     * res/raw because Flutter assets are not reachable as a resource). Before
+     * 2026-11-27 this played the device's default alarm tone, which on the A26
+     * is a soft xylophone: the HW did not recognise it as an emergency.
+     * The default tone stays as the fallback if the siren cannot play.
+     */
+    private fun playRingtone() {
+        try {
+            siren = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM) // phone silent/vibrate does not mute it
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                context.resources.openRawResourceFd(R.raw.fall_alarm).use {
+                    setDataSource(it.fileDescriptor, it.startOffset, it.length)
+                }
+                isLooping = true
+                prepare()
+                start()
+            }
+            return
+        } catch (e: Exception) {
+            android.util.Log.w("FallGuard", "siren failed, using default alarm tone: ${e.javaClass.simpleName}")
+            releaseSiren()
+        }
         try {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -155,14 +205,16 @@ class NativeFallCountdown(
         } catch (e: Exception) {
             // Best-effort: the full-screen alert still shows.
         }
-        try {
-            vibrator()?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 500, 200, 500), 0))
-        } catch (e: Exception) {
-            // No vibrator — audio alone is fine.
-        }
+    }
+
+    private fun releaseSiren() {
+        try { siren?.stop() } catch (e: Exception) {}
+        try { siren?.release() } catch (e: Exception) {}
+        siren = null
     }
 
     private fun stopAlarm() {
+        releaseSiren()
         try { ringtone?.stop() } catch (e: Exception) {}
         ringtone = null
         try { vibrator()?.cancel() } catch (e: Exception) {}

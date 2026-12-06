@@ -20,7 +20,7 @@ const _categoryIcons = {
 };
 
 const _categoryColors = {
-  'home': ValerionTheme.deepTeal,
+  'home': ValerionTheme.refTeal,
   'office': ValerionTheme.mutedText,
   'hospital': ValerionTheme.coralRed,
   'custom': ValerionTheme.warningYellow,
@@ -139,12 +139,12 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       appBar: AppBar(title: const Text('Kelola Lokasi')),
       floatingActionButton: FloatingActionButton(
         onPressed: _openAddSheet,
-        backgroundColor: ValerionTheme.deepTeal,
+        backgroundColor: ValerionTheme.refTeal,
         child: const Icon(Icons.add, color: Colors.white),
       ),
       body: _loading
           ? const Center(
-              child: CircularProgressIndicator(color: ValerionTheme.deepTeal))
+              child: CircularProgressIndicator(color: ValerionTheme.refTeal))
           : _error != null
               ? Center(
                   child: Text(_error!,

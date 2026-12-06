@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/api_config.dart';
 import '../fall_detection/fall_detector.dart' as fd;
@@ -56,7 +57,13 @@ class FallGuardProvider extends ChangeNotifier {
   /// [impactThreshold] defaults to the locked 2.5 G. Override ONLY for
   /// Bab 4 evaluation sweeps (e.g. 2.0/2.5/3.0 G) — never in production.
   FallGuardProvider({double impactThreshold = fd.defaultImpactThresholdG})
-      : _impactThresholdG = impactThreshold;
+      : _impactThresholdG = impactThreshold {
+    // Buttons on the native alert screen shown outside the app.
+    FallGuardService.setNativeAlertHandlers(
+      onCancel: cancelCountdown,
+      onSendNow: sendNow,
+    );
+  }
 
   final double _impactThresholdG;
 
@@ -131,6 +138,36 @@ class FallGuardProvider extends ChangeNotifier {
   /// gyroscope — desain yang disetujui sebelumnya accelerometer-only.
   bool enableGyroGate = true;
 
+  /// Free-fall pre-phase gate (fall_detector.dart [fd.FreeFallTracker]):
+  /// OFF by default so the Bab 3 baseline is what runs unless the HW turns
+  /// it on. Persisted under [freeFallGatePrefKey]; the native fallback
+  /// detector reads the same key (FallGuardService.isFreeFallGateOn).
+  bool enableFreeFallGate = false;
+  static const freeFallGatePrefKey = 'valerion.fallGuard.freeFallGate';
+  final fd.FreeFallTracker _freeFall = fd.FreeFallTracker();
+
+  /// Turns the free-fall gate on/off and persists it for the next session
+  /// and for the native detector.
+  Future<void> setFreeFallGate(bool on) async {
+    enableFreeFallGate = on;
+    _freeFall.reset();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(freeFallGatePrefKey, on);
+    _logSessionParameters();
+  }
+
+  /// Reads the persisted setting (start() and the settings screen).
+  Future<void> loadFreeFallGate() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      enableFreeFallGate = prefs.getBool(freeFallGatePrefKey) ?? false;
+    } catch (_) {
+      enableFreeFallGate = false; // unknown: baseline
+    }
+    notifyListeners();
+  }
+
   /// Angular-velocity gate at the impact moment. Delegates to the shared
   /// pure function so app and Bab 4 harness evaluate identical math.
   bool _gyroConfirmsImpact() {
@@ -147,6 +184,8 @@ class FallGuardProvider extends ChangeNotifier {
     _startedAt = DateTime.now();
     _activeSource = _AccelSource.native;
     _lastNativeSampleAt = null;
+    _freeFall.reset();
+    await loadFreeFallGate();
     notifyListeners();
 
     try {
@@ -174,6 +213,9 @@ class FallGuardProvider extends ChangeNotifier {
         ' stillness=${stillnessThresholdG}G/${stillnessDuration.inSeconds}s'
         ' gyro=${gyroConfirmThresholdRadPerSec}rad/s gyroGate=$enableGyroGate'
         ' settle=${_postImpactSettleGrace.inMilliseconds}ms'
+        ' freeFallGate=$enableFreeFallGate'
+        '(<=${_freeFall.thresholdG}G>=${_freeFall.minDurationMs}ms'
+        ' within ${_freeFall.lookbackMs}ms)'
         ' countdown=${countdownSeconds}s');
   }
 
@@ -201,7 +243,10 @@ class FallGuardProvider extends ChangeNotifier {
     _lastNativeSampleAt = DateTime.now(); // accel OR gyro proves liveness
     switch (s.kind) {
       case SensorKind.accelerometer:
-        _processAccelSample(_AccelSource.native, s.x, s.y, s.z);
+        _processAccelSample(_AccelSource.native, s.x, s.y, s.z,
+            tMs: s.timestampMs > 0
+                ? s.timestampMs
+                : DateTime.now().millisecondsSinceEpoch);
         break;
       case SensorKind.gyroscope:
         _processGyroSample(
@@ -272,7 +317,8 @@ class FallGuardProvider extends ChangeNotifier {
   /// gyro feeds the gate in parallel — mirroring the native stream, which
   /// carries both sensor kinds over the EventChannel.
   void _onAccel(AccelerometerEvent e) =>
-      _processAccelSample(_AccelSource.fallback, e.x, e.y, e.z);
+      _processAccelSample(_AccelSource.fallback, e.x, e.y, e.z,
+          tMs: DateTime.now().millisecondsSinceEpoch);
 
   void _onGyro(GyroscopeEvent e) {
     _processGyroSample(_AccelSource.fallback, e.x, e.y, e.z, DateTime.now());
@@ -298,10 +344,15 @@ class FallGuardProvider extends ChangeNotifier {
   /// Fall-detection state machine. The formula and the 2.5G / |M-1|<=0.3G /
   /// 10s defaults are fixed by CLAUDE.md <fallguard> (thesis proposal, Bab 3);
   /// sweep them only via the constructor parameter, never by editing.
-  void _processAccelSample(_AccelSource src, double x, double y, double z) {
+  void _processAccelSample(_AccelSource src, double x, double y, double z,
+      {required int tMs}) {
     if (src != _activeSource) return; // exactly one source drives detection
 
     final magnitudeG = fd.accelMagnitudeG(x, y, z);
+    // Asked before this sample is added: an impact sample is far above the
+    // free-fall threshold, so the phase must have ended before it.
+    final freeFallSeen = _freeFall.confirmsImpact(tMs);
+    _freeFall.add(tMs, magnitudeG);
 
     if (magnitudeG >= _impactThresholdG - 0.5) {
       // TEMP DIAGNOSTIC (2026-10-16): no sensor telemetry is persisted
@@ -318,7 +369,15 @@ class FallGuardProvider extends ChangeNotifier {
     }
 
     if (!_impactSeen && magnitudeG >= _impactThresholdG) {
-      if (enableGyroGate && !_gyroConfirmsImpact()) return; // low rotation: not a fall
+      if (enableGyroGate && !_gyroConfirmsImpact())
+        return; // low rotation: not a fall
+      // Optional stricter rule (default OFF): no free-fall phase just before
+      // the impact means the phone was set down / dropped a few cm.
+      if (enableFreeFallGate && !freeFallSeen) {
+        debugPrint('[FallGuard] impact rejected by free-fall gate '
+            'M=${magnitudeG.toStringAsFixed(2)}G');
+        return;
+      }
       _impactSeen = true;
       _suspectedAt = DateTime.now();
       _stillnessTimer?.cancel();
@@ -364,7 +423,8 @@ class FallGuardProvider extends ChangeNotifier {
     // and reset the countdown mid-flight.
     if (_fallSuspected) return;
     _fallSuspected = true;
-    _countdown = seconds; // < countdownSeconds only when adopting a native one (D9)
+    _countdown =
+        seconds; // < countdownSeconds only when adopting a native one (D9)
     _sosDispatched = false;
 
     // NFR-02: the fix starts now, not when the SOS is sent. Nothing waits on
@@ -376,7 +436,7 @@ class FallGuardProvider extends ChangeNotifier {
     // reports-history/bugs/kritis/fallguard-overlay-tidak-muncul-layar-mati.md)
     // — without this the countdown overlay is invisible whenever the screen is
     // off, so CANCEL can never actually be tapped.
-    unawaited(_native.showFallAlert());
+    unawaited(_native.showFallAlert(remainingSeconds: seconds));
 
     // Started here, not in the overlay widget: the widget is not built while
     // the app is backgrounded, but the alarm must still sound then.
@@ -424,8 +484,16 @@ class FallGuardProvider extends ChangeNotifier {
   /// already started sending. Without this guard, cancelling here would
   /// reset state and log a false "cancelled" while the real SOS still lands
   /// at the Guardian moments later (F2 in the audit above).
-  Future<void> cancelCountdown() async {
-    if (_sosDispatched) return;
+  ///
+  /// Returns false when nothing was cancelled because the SOS is already
+  /// going out (the native alert screen shows that instead of closing).
+  Future<bool> cancelCountdown() async {
+    if (_sosDispatched) return false;
+    if (!_fallSuspected) {
+      // Already over (e.g. a stale native screen): just make sure it closes.
+      unawaited(_native.dismissFallAlert());
+      return true;
+    }
     _countdownTimer?.cancel();
     final detectedAt = _suspectedAt ?? DateTime.now();
     _fallSuspected = false;
@@ -441,6 +509,7 @@ class FallGuardProvider extends ChangeNotifier {
     } catch (_) {
       // Best-effort — a failed log must not disrupt the app.
     }
+    return true;
   }
 
   /// Called by the UI once it has dispatched the SOS for an expired (or

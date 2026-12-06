@@ -108,9 +108,73 @@ class FallGuardService {
   /// overlay is invisible (and uncancellable) whenever the screen is off.
   /// Best-effort: a failed native call must not crash the Dart state
   /// machine, it just means the overlay stays in-app-only this time.
-  Future<void> showFallAlert() async {
+  ///
+  /// [remainingSeconds] seeds the native alert screen (FallAlertActivity),
+  /// which shows the countdown whenever the app is not in front.
+  Future<void> showFallAlert({required int remainingSeconds}) async {
     try {
-      await _channel.invokeMethod('showFallAlert');
+      await _channel.invokeMethod(
+          'showFallAlert', {'remainingSeconds': remainingSeconds});
+    } catch (_) {}
+  }
+
+  static void Function(String scheduleId, int slotEpochSec, String time)?
+      onMedReminderFired;
+  static void Function(String scheduleId, int slotEpochSec)?
+      onMedReminderHandled;
+
+  /// Wires the buttons of the native alert screen (FallAlertActivity) to
+  /// the Dart countdown owner, plus native medication reminder events.
+  /// [onCancel] returns false when the SOS was already going out, so the
+  /// native screen can say so instead of closing.
+  static void setNativeAlertHandlers({
+    required Future<bool> Function() onCancel,
+    required Future<void> Function() onSendNow,
+  }) {
+    _channel.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'nativeCancelFall':
+          return onCancel();
+        case 'nativeSendNow':
+          await onSendNow();
+          return true;
+        case 'medReminderFired':
+          final args = (call.arguments as Map?) ?? const {};
+          final id = args['scheduleId'] as String? ?? '';
+          final sec = (args['slotEpochSec'] as num?)?.toInt();
+          final time = args['time'] as String? ?? '';
+          if (id.isNotEmpty && sec != null) {
+            onMedReminderFired?.call(id, sec, time);
+          }
+          return true;
+        case 'medReminderHandled':
+          final args = (call.arguments as Map?) ?? const {};
+          final id = args['scheduleId'] as String? ?? '';
+          final sec = (args['slotEpochSec'] as num?)?.toInt();
+          if (id.isNotEmpty && sec != null) {
+            onMedReminderHandled?.call(id, sec);
+          }
+          return true;
+      }
+      throw MissingPluginException(call.method);
+    });
+  }
+
+  /// "Display over other apps". Without it Android cannot show the fall
+  /// alert screen while the phone is unlocked and in use (home screen or
+  /// another app) — only a heads-up notification. Fails open off Android.
+  Future<bool> canDrawOverlays() async {
+    try {
+      return await _channel.invokeMethod<bool>('canDrawOverlays') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Opens the OS screen where the user grants "Display over other apps".
+  Future<void> openOverlaySettings() async {
+    try {
+      await _channel.invokeMethod('openOverlaySettings');
     } catch (_) {}
   }
 
