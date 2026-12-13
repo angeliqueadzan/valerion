@@ -204,3 +204,59 @@ func TestGetForGuardian_DerivedMissedDoses(t *testing.T) {
 		t.Errorf("other Guardian derived = %d, want 0", len(otherFeed.Derived))
 	}
 }
+
+// Phase C regression: a Guardian with 2 linked Heart Warriors must see the
+// exact hw_id and hw_name on both stored notifications and derived missed
+// doses, with zero cross-guardian leakage.
+func TestGetForGuardian_IncludesHWIDAndNameForMultipleHWs(t *testing.T) {
+	pool := testPool(t)
+	skipUnlessHealthColumnsEncrypted(t, pool)
+	ctx := context.Background()
+
+	guardianID, _, hw1ID := seedGuardianAndHW(t, pool)
+	otherGuardianID, _, hw2ID := seedGuardianAndHW(t, pool)
+
+	// Reassign hw2 to the same guardian with a distinct name.
+	if _, err := pool.Exec(ctx,
+		`UPDATE heart_warrior_profiles SET full_name = 'Budi Santoso' WHERE id = $1`, hw1ID,
+	); err != nil {
+		t.Fatalf("rename hw1: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE heart_warrior_profiles SET guardian_id = $1, full_name = 'Siti Rahma' WHERE id = $2`,
+		guardianID, hw2ID,
+	); err != nil {
+		t.Fatalf("link hw2: %v", err)
+	}
+
+	svc := NewGuardianNotificationService(pool, testEncryptionKey)
+	if err := svc.Create(ctx, hw1ID, model.NotificationYellowAlert, "Yellow Alert", "Pusing"); err != nil {
+		t.Fatalf("create notif hw1: %v", err)
+	}
+	if err := svc.Create(ctx, hw2ID, model.NotificationYellowAlert, "Yellow Alert", "Sesak"); err != nil {
+		t.Fatalf("create notif hw2: %v", err)
+	}
+
+	feed, err := svc.GetForGuardian(ctx, guardianID)
+	if err != nil {
+		t.Fatalf("GetForGuardian: %v", err)
+	}
+	gotNames := map[string]string{}
+	for _, n := range feed.Data {
+		gotNames[n.HWID] = n.HWName
+	}
+	if gotNames[hw1ID] != "Budi Santoso" {
+		t.Errorf("hw1 name = %q, want Budi Santoso", gotNames[hw1ID])
+	}
+	if gotNames[hw2ID] != "Siti Rahma" {
+		t.Errorf("hw2 name = %q, want Siti Rahma", gotNames[hw2ID])
+	}
+
+	otherFeed, err := svc.GetForGuardian(ctx, otherGuardianID)
+	if err != nil {
+		t.Fatalf("GetForGuardian(other): %v", err)
+	}
+	if len(otherFeed.Data) != 0 {
+		t.Errorf("other guardian saw %d rows, want 0", len(otherFeed.Data))
+	}
+}

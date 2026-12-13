@@ -49,6 +49,7 @@ class DoseReminderWatcherState extends State<DoseReminderWatcher>
   Timer? _timer;
   StreamSubscription<({String scheduleId, DateTime slotAt})>? _firedSub;
   StreamSubscription<String>? _handledSub;
+  StreamSubscription<String>? _snoozedSub;
   StreamSubscription<void>? _schedSub;
   bool _checking = false;
   ({String? scheduleId, DateTime? slotAt})? _queuedCheck;
@@ -69,6 +70,12 @@ class DoseReminderWatcherState extends State<DoseReminderWatcher>
         _dismissActiveOverlay?.call();
       }
     });
+    _snoozedSub = MedicationReminderService.onSnoozed.listen((key) {
+      if (_activeOverlayKey == key) {
+        _dismissActiveOverlay?.call();
+      }
+      _shown.remove(key);
+    });
     _schedSub = FcmService.onMedicationScheduleChanged.listen((_) async {
       if (!mounted) return;
       await context.read<MedicationProvider>().fetchSchedules();
@@ -81,6 +88,7 @@ class DoseReminderWatcherState extends State<DoseReminderWatcher>
     _timer?.cancel();
     _firedSub?.cancel();
     _handledSub?.cancel();
+    _snoozedSub?.cancel();
     _schedSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -115,7 +123,10 @@ class DoseReminderWatcherState extends State<DoseReminderWatcher>
       String? targetScheduleId;
       DateTime? targetSlotAt;
 
-      final dueDose = today != null ? _dueDose(today, DateTime.now()) : null;
+      final snoozed = await MedicationReminderService.snoozedKeys();
+      if (!mounted) return;
+      final dueDose =
+          today != null ? _dueDose(today, DateTime.now(), snoozed) : null;
       if (dueDose != null) {
         targetScheduleId = dueDose.scheduleId;
         targetSlotAt = dueDose.slotAt;
@@ -136,7 +147,7 @@ class DoseReminderWatcherState extends State<DoseReminderWatcher>
       if (targetScheduleId == null || targetSlotAt == null) return;
       final key =
           MedicationReminderService.slotKey(targetScheduleId, targetSlotAt);
-      if (_shown.contains(key)) return;
+      if (_shown.contains(key) || snoozed.contains(key)) return;
 
       final handled = await MedicationReminderService.handledKeys();
       _shown.addAll(handled);
@@ -194,7 +205,18 @@ class DoseReminderWatcherState extends State<DoseReminderWatcher>
               },
               onSnooze: () async {
                 closeOverlay(overlayCtx);
-                await MedicationReminderService.markHandled(due.id, slotAt);
+                final again =
+                    await MedicationReminderService.snooze(due.id, slotAt);
+                // Forget it was shown, so the next reminder can pop up again.
+                if (again) _shown.remove(key);
+                if (!mounted) return;
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                  SnackBar(
+                    content: Text(again
+                        ? 'Diingatkan lagi 10 menit lagi.'
+                        : 'Tidak diingatkan lagi. Kalau sudah diminum, catat di Obat Saya.'),
+                  ),
+                );
               },
             );
           },
@@ -230,15 +252,14 @@ class DoseReminderWatcherState extends State<DoseReminderWatcher>
 
   /// The most recent unconfirmed, not yet shown dose that is due at [now].
   /// O(n) over today's slots.
-  TodayDose? _dueDose(TodayMedicationStatus today, DateTime now) {
+  TodayDose? _dueDose(
+      TodayMedicationStatus today, DateTime now, Set<String> snoozed) {
     TodayDose? due;
     for (final d in today.slots) {
       final age = now.difference(d.slotAt);
       if (d.isConfirmed || age.isNegative || age > _window) continue;
-      if (_shown.contains(
-          MedicationReminderService.slotKey(d.scheduleId, d.slotAt))) {
-        continue;
-      }
+      final key = MedicationReminderService.slotKey(d.scheduleId, d.slotAt);
+      if (_shown.contains(key) || snoozed.contains(key)) continue;
       if (due == null || d.slotAt.isAfter(due.slotAt)) due = d;
     }
     return due;

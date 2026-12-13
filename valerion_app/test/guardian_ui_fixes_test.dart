@@ -20,6 +20,8 @@ const _sampleFeed = {
   'data': [
     {
       'id': 'notif-sos-1',
+      'hw_id': 'hw-1',
+      'hw_name': 'Angelique Adzan',
       'type': 'sos',
       'title': 'SOS Darurat',
       'detail': 'Angelique Adzan membutuhkan bantuan segera.',
@@ -28,6 +30,8 @@ const _sampleFeed = {
     },
     {
       'id': 'notif-yellow-1',
+      'hw_id': 'hw-2',
+      'hw_name': 'Pak Budi',
       'type': 'yellow_alert',
       'title': 'Yellow Alert',
       'detail': 'Pusing berputar sejak bangun tidur',
@@ -39,6 +43,7 @@ const _sampleFeed = {
     {
       'schedule_id': 'sched-1',
       'heart_warrior_id': 'hw-1',
+      'hw_name': 'Angelique Adzan',
       'medication_name': 'Bisoprolol 5 mg',
       'slot_at': '2026-11-23T01:00:00Z',
     },
@@ -125,6 +130,7 @@ void main() {
         'tapping unread SOS notification opens detail sheet, marks read, and navigates to Beranda',
         (tester) async {
       var berandaOpened = 0;
+      String? openedHwId;
       final client = MockClient((r) async {
         if (r.url.path.endsWith('/guardian/notifications')) {
           return _json(200, _sampleFeed);
@@ -143,7 +149,10 @@ void main() {
             theme: ValerionTheme.theme,
             home: Scaffold(
               body: NotificationScreen(
-                onOpenBeranda: () => berandaOpened++,
+                onOpenBeranda: (hwId) {
+                  berandaOpened++;
+                  openedHwId = hwId;
+                },
               ),
             ),
           ),
@@ -174,6 +183,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(berandaOpened, 1);
+      expect(openedHwId, 'hw-1');
       expect(find.text('LIHAT DI BERANDA'), findsNothing);
     });
 

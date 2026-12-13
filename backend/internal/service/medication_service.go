@@ -297,7 +297,7 @@ func (s *MedicationService) GetSchedules(ctx context.Context, userID, role, hear
 // Scoping matches GetSchedules: a Guardian must pass heart_warrior_id and be
 // linked to it; a HW reads its own profile.
 func (s *MedicationService) GetTodayStatus(ctx context.Context, userID, role, heartWarriorID string) (*model.TodayMedicationStatus, error) {
-	return s.getTodayStatus(ctx, userID, role, heartWarriorID, time.Now())
+	return s.getTodayStatus(ctx, userID, role, heartWarriorID, nowWIB())
 }
 
 // getTodayStatus carries the clock as a parameter so the day boundary and the
@@ -527,7 +527,7 @@ func (s *MedicationService) GetReport(ctx context.Context, userID, role, heartWa
 	if period == "month" {
 		days = 30
 	}
-	end := time.Now()
+	end := nowWIB()
 	start := end.AddDate(0, 0, -(days - 1))
 
 	report := &model.AdherenceReport{

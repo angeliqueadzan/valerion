@@ -6,10 +6,27 @@ import (
 	"fmt"
 	"sort"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/angelique/valerion-backend/internal/model"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// wibLocation anchors day-boundary calculations ("Hari Ini", missed-dose
+// windows) to Asia/Jakarta (WIB, UTC+7) rather than the server process
+// timezone (Railway runs in UTC, which previously dropped 00:00-07:00 WIB
+// events from "Hari Ini"). WITA/WIT users are a documented limitation.
+var wibLocation = func() *time.Location {
+	loc, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		return time.FixedZone("WIB", 7*3600)
+	}
+	return loc
+}()
+
+func nowWIB() time.Time {
+	return time.Now().In(wibLocation)
+}
 
 type GuardianActivityService struct {
 	pool          *pgxpool.Pool
@@ -20,23 +37,22 @@ func NewGuardianActivityService(pool *pgxpool.Pool, encryptionKey string) *Guard
 	return &GuardianActivityService{pool: pool, encryptionKey: encryptionKey}
 }
 
-// periodSince converts the API's period query param to the cutoff time for
-// GetActivityLog's three queries. Defaults to the start of today for any
-// unrecognized value. A real time.Time query parameter, not a string built
-// into the SQL text (that was the B4 finding in
-// reports-history/audit/2026-10-13_22-42_code-audit-fix-plan.md — not
-// exploitable since period only ever came from a closed switch, but still a
-// literal violation of "parameterized queries only").
-func periodSince(period string) time.Time {
-	now := time.Now()
+// periodSinceAt converts the API's period query param to the cutoff time
+// relative to `now` anchored in Asia/Jakarta (WIB). Pure helper for tests.
+func periodSinceAt(period string, now time.Time) time.Time {
+	local := now.In(wibLocation)
 	switch period {
 	case "week":
-		return now.AddDate(0, 0, -7)
+		return local.AddDate(0, 0, -7)
 	case "month":
-		return now.AddDate(0, 0, -30)
+		return local.AddDate(0, 0, -30)
 	default:
-		return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, wibLocation)
 	}
+}
+
+func periodSince(period string) time.Time {
+	return periodSinceAt(period, nowWIB())
 }
 
 // GetActivityLog returns the full historical event log — SOS/Yellow Alerts,
@@ -68,7 +84,7 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	// error on the first such row. The row id feeds item 3's deterministic
 	// sort tie-breaker.
 	sosRows, err := s.pool.Query(ctx,
-		`SELECT id, alert_type, latitude, longitude, status, created_at
+		`SELECT id, alert_type, latitude, longitude, status, battery_level, created_at
 		 FROM emergency_alerts
 		 WHERE heart_warrior_id = $1 AND alert_type IN ('sos_manual', 'sos_auto_voice', 'fall_detected')
 		   AND created_at >= $2
@@ -80,26 +96,25 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	for sosRows.Next() {
 		var alertType, status string
 		var lat, lng *float64
+		var battery *int
 		var t model.ActivityItem
-		if err := sosRows.Scan(&t.ID, &alertType, &lat, &lng, &status, &t.Timestamp); err != nil {
+		if err := sosRows.Scan(&t.ID, &alertType, &lat, &lng, &status, &battery, &t.Timestamp); err != nil {
 			sosRows.Close()
 			return nil, err
 		}
+		t.Status = status
+		t.BatteryLevel = battery
 		t.Latitude = lat
 		t.Longitude = lng
 		if alertType == "fall_detected" {
 			t.Type = "fall_detected"
 			t.Title = "Jatuh Terdeteksi"
-			if lat != nil && lng != nil {
-				t.Detail = fmt.Sprintf("SOS terkirim • %.5f, %.5f", *lat, *lng)
-			} else {
-				t.Detail = "SOS terkirim"
-			}
+			t.Detail = "SOS terkirim"
 		} else {
 			t.Type = "sos"
 			t.Title = "SOS Darurat"
 			if lat != nil && lng != nil {
-				t.Detail = fmt.Sprintf("Lokasi: %.5f, %.5f", *lat, *lng)
+				t.Detail = "Lokasi tercatat"
 			} else {
 				t.Detail = "Lokasi tidak tersedia"
 			}
@@ -108,9 +123,10 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	}
 	sosRows.Close()
 
-	// Yellow Alerts
+	// Yellow Alerts (include nullable latitude/longitude so the app can open the
+	// detail/location sheet directly from the Aktivitas tab).
 	yellowRows, err := s.pool.Query(ctx,
-		`SELECT id, COALESCE(symptoms, ''), created_at
+		`SELECT id, COALESCE(symptoms, ''), latitude, longitude, created_at
 		 FROM yellow_alert_logs
 		 WHERE heart_warrior_id = $1 AND created_at >= $2
 		 ORDER BY created_at DESC`, hwID, since,
@@ -120,7 +136,7 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	}
 	for yellowRows.Next() {
 		var t model.ActivityItem
-		if err := yellowRows.Scan(&t.ID, &t.Detail, &t.Timestamp); err != nil {
+		if err := yellowRows.Scan(&t.ID, &t.Detail, &t.Latitude, &t.Longitude, &t.Timestamp); err != nil {
 			yellowRows.Close()
 			return nil, err
 		}
@@ -163,7 +179,7 @@ func (s *GuardianActivityService) GetActivityLog(ctx context.Context, guardianUs
 	// (decision D3): the table holds explicit confirmations only, and a dose
 	// with no confirmation becomes "terlewat" once its grace window passes.
 	// medication_name is decrypted inside loadAdherenceInputs (migration 014).
-	now := time.Now()
+	now := nowWIB()
 	schedules, records, err := loadAdherenceInputs(ctx, s.pool, s.encryptionKey, hwID, since)
 	if err != nil {
 		return nil, err

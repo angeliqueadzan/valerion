@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -116,10 +115,12 @@ func (s *GuardianNotificationService) MaybeNotifyLowBattery(ctx context.Context,
 // "missed dose" list, and the unread count of stored events only.
 func (s *GuardianNotificationService) GetForGuardian(ctx context.Context, guardianUserID string) (*model.GuardianNotificationFeed, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, type, title, COALESCE(detail, ''), created_at, read_at
-		 FROM guardian_notifications
-		 WHERE guardian_id = $1
-		 ORDER BY created_at DESC LIMIT 100`, guardianUserID,
+		`SELECT gn.id, COALESCE(gn.hw_id::text, ''), COALESCE(hp.full_name, ''),
+		        gn.type, gn.title, COALESCE(gn.detail, ''), gn.created_at, gn.read_at
+		 FROM guardian_notifications gn
+		 LEFT JOIN heart_warrior_profiles hp ON hp.id = gn.hw_id
+		 WHERE gn.guardian_id = $1
+		 ORDER BY gn.created_at DESC LIMIT 100`, guardianUserID,
 	)
 	if err != nil {
 		return nil, err
@@ -132,7 +133,7 @@ func (s *GuardianNotificationService) GetForGuardian(ctx context.Context, guardi
 	}
 	for rows.Next() {
 		var n model.GuardianNotification
-		if err := rows.Scan(&n.ID, &n.Type, &n.Title, &n.Detail, &n.CreatedAt, &n.ReadAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.HWID, &n.HWName, &n.Type, &n.Title, &n.Detail, &n.CreatedAt, &n.ReadAt); err != nil {
 			return nil, err
 		}
 		feed.Data = append(feed.Data, n)
@@ -162,30 +163,34 @@ func (s *GuardianNotificationService) GetForGuardian(ctx context.Context, guardi
 // the database, and FR-08's "dosis terlewat" category is therefore read-only.
 func (s *GuardianNotificationService) missedDosesLast7Days(ctx context.Context, guardianUserID string) ([]model.DerivedMissedDose, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id FROM heart_warrior_profiles WHERE guardian_id = $1`, guardianUserID)
+		`SELECT id, COALESCE(full_name, '') FROM heart_warrior_profiles WHERE guardian_id = $1`, guardianUserID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	hwIDs := []string{}
+	type hwRef struct {
+		id   string
+		name string
+	}
+	hws := []hwRef{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var h hwRef
+		if err := rows.Scan(&h.id, &h.name); err != nil {
 			return nil, err
 		}
-		hwIDs = append(hwIDs, id)
+		hws = append(hws, h)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	now := time.Now()
+	now := nowWIB()
 	from := startOfDay(now).AddDate(0, 0, -6) // today + 6 previous days
 
 	out := []model.DerivedMissedDose{}
-	for _, hwID := range hwIDs {
-		schedules, records, err := loadAdherenceInputs(ctx, s.pool, s.encryptionKey, hwID, from)
+	for _, hw := range hws {
+		schedules, records, err := loadAdherenceInputs(ctx, s.pool, s.encryptionKey, hw.id, from)
 		if err != nil {
 			return nil, err
 		}
@@ -196,6 +201,7 @@ func (s *GuardianNotificationService) missedDosesLast7Days(ctx context.Context, 
 			out = append(out, model.DerivedMissedDose{
 				ScheduleID:     d.ScheduleID,
 				HeartWarriorID: d.HeartWarriorID,
+				HWName:         hw.name,
 				MedicationName: d.MedicationName,
 				SlotAt:         d.SlotAt,
 			})

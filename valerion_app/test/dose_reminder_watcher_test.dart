@@ -128,6 +128,80 @@ void main() {
     );
   });
 
+  testWidgets('LEWATI / NANTI snoozes the dose, which pops up again later',
+      (tester) async {
+    final slotAt = DateTime.now().subtract(const Duration(minutes: 1));
+    final client = MockClient((r) async {
+      if (r.url.path.endsWith('/medications')) {
+        return _json(200, {
+          'data': [_scheduleJson]
+        });
+      }
+      return _json(200, {'slots': []});
+    });
+    FallGuardService.setNativeAlertHandlers(
+      onCancel: () async => true,
+      onSendNow: () async {},
+    );
+    MedicationReminderService.debugHasNativeAlarms = true;
+    addTearDown(() => MedicationReminderService.debugHasNativeAlarms = null);
+    final snoozed = <String>[];
+    const channel = MethodChannel('valerion/fall_guard');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+        (call) async {
+      if (call.method == 'snoozeMedReminder') {
+        snoozed.add(MedicationReminderService.slotKey('sched-1', slotAt));
+        return true;
+      }
+      if (call.method == 'getSnoozedMedReminders') return snoozed;
+      if (call.method == 'getHandledMedReminders') return <String>[];
+      return true;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
+
+    Future<void> fire() async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'valerion/fall_guard',
+        const StandardMethodCodec()
+            .encodeMethodCall(MethodCall('medReminderFired', {
+          'scheduleId': 'sched-1',
+          'slotEpochSec': slotAt.toUtc().millisecondsSinceEpoch ~/ 1000,
+          'time': '08:00',
+        })),
+        (_) {},
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<MedicationProvider>.value(
+        value: MedicationProvider(api: ApiService(client)),
+        child: const MaterialApp(
+          home: DoseReminderWatcher(
+            child: Scaffold(body: Center(child: Text('Beranda'))),
+          ),
+        ),
+      ),
+    );
+    await fire();
+    await tester.tap(find.text('LEWATI / NANTI'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MedicationReminderOverlay), findsNothing);
+    expect(find.text('Diingatkan lagi 10 menit lagi.'), findsOneWidget);
+
+    // Still inside the 10 minutes: nothing pops up.
+    await fire();
+    expect(find.byType(MedicationReminderOverlay), findsNothing);
+
+    // The snooze is over and the native alarm fires again.
+    snoozed.clear();
+    await fire();
+    expect(find.byType(MedicationReminderOverlay), findsOneWidget);
+  });
+
   testWidgets(
       'DoseReminderWatcher suppresses slot already handled natively and closes open overlay on native handle',
       (tester) async {

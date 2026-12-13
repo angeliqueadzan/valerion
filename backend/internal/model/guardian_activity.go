@@ -9,11 +9,13 @@ import "time"
 // same-timestamp ties by type, then by this id, so the timeline cannot
 // reorder between two calls.
 type ActivityItem struct {
-	ID        string    `json:"id,omitempty"`
-	Type      string    `json:"type"`
-	Title     string    `json:"title"`
-	Detail    string    `json:"detail"`
-	Latitude  *float64  `json:"latitude,omitempty"`
-	Longitude *float64  `json:"longitude,omitempty"`
-	Timestamp time.Time `json:"timestamp"`
+	ID           string    `json:"id,omitempty"`
+	Type         string    `json:"type"`
+	Title        string    `json:"title"`
+	Detail       string    `json:"detail"`
+	Status       string    `json:"status,omitempty"`
+	BatteryLevel *int      `json:"battery_level,omitempty"`
+	Latitude     *float64  `json:"latitude,omitempty"`
+	Longitude    *float64  `json:"longitude,omitempty"`
+	Timestamp    time.Time `json:"timestamp"`
 }

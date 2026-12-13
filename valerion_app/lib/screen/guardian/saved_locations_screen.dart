@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart';
 import '../../config/theme.dart';
 import '../../model/saved_location.dart';
 import '../../service/api_service.dart';

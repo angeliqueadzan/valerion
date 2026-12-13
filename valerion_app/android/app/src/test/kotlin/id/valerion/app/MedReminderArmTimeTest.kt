@@ -2,6 +2,7 @@ package id.valerion.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,6 +43,14 @@ class MedReminderArmTimeTest {
     @Test
     fun farFutureLeftoverIsIgnored() {
         assertEquals(due, armTime(previous = tomorrow, lastFired = 0, now = due - 3_600_000, next = due))
+    }
+
+    @Test
+    fun snoozeRemindsEveryTenMinutesThreeTimes() {
+        for (used in 0 until 3) {
+            assertEquals(due + 600_000, MedReminderScheduler.snoozeUntil(used, due))
+        }
+        assertNull(MedReminderScheduler.snoozeUntil(3, due))
     }
 
     @Test

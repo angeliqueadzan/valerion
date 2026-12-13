@@ -1,19 +1,26 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:valerion_app/config/saved_location_style.dart';
+import 'package:valerion_app/config/theme.dart';
 
 void main() {
-  group('savedLocationHue', () {
-    test('uses the built-in category hues from the S-12 spec', () {
-      expect(savedLocationHue('home'), BitmapDescriptor.hueGreen);
-      expect(savedLocationHue('office'), BitmapDescriptor.hueBlue);
-      expect(savedLocationHue('hospital'), BitmapDescriptor.hueRed);
-      expect(savedLocationHue('custom'), BitmapDescriptor.hueYellow);
+  group('savedLocationColor & savedLocationIcon', () {
+    test('uses distinct category colours and icons from the FR-24 spec', () {
+      expect(savedLocationColor('home'), ValerionTheme.sageGreen);
+      expect(savedLocationColor('office'), const Color(0xFF2563EB));
+      expect(savedLocationColor('hospital'), ValerionTheme.coralRed);
+      expect(savedLocationColor('custom'), ValerionTheme.warningYellow);
+
+      expect(savedLocationIcon('home'), Icons.home_rounded);
+      expect(savedLocationIcon('office'), Icons.business_rounded);
+      expect(savedLocationIcon('hospital'), Icons.local_hospital_rounded);
+      expect(savedLocationIcon('custom'), Icons.place_rounded);
     });
 
-    test('unknown category degrades to yellow instead of throwing', () {
-      expect(savedLocationHue('pharmacy'), BitmapDescriptor.hueYellow);
-      expect(savedLocationHue(''), BitmapDescriptor.hueYellow);
+    test('unknown category degrades to custom yellow/place instead of throwing', () {
+      expect(savedLocationColor('pharmacy'), ValerionTheme.warningYellow);
+      expect(savedLocationColor(''), ValerionTheme.warningYellow);
+      expect(savedLocationIcon('pharmacy'), Icons.place_rounded);
     });
   });
 

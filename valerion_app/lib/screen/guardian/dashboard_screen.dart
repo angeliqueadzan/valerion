@@ -1,8 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:intl/intl.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../config/saved_location_style.dart';
@@ -14,6 +15,7 @@ import '../../provider/emergency_provider.dart';
 import '../../provider/guardian_notification_provider.dart';
 import '../../provider/guardian_provider.dart';
 import '../../provider/medication_provider.dart';
+import '../../service/address_resolver.dart';
 import '../../service/api_service.dart';
 import '../../service/fcm_service.dart';
 import '../../widget/guardian_nav_bar.dart';
@@ -23,6 +25,39 @@ import 'alert_location_sheet.dart';
 import 'guardian_medication_screen.dart';
 import 'notification_screen.dart';
 import 'profile_screen.dart';
+
+/// Filters Beranda's "Aktivitas Hari Ini" preview list (Plan G3–G4):
+/// - Always retains every `active` alert regardless of date so an unresolved
+///   emergency from yesterday is never hidden.
+/// - Includes non-active alerts whose local timestamp falls on `now`'s local
+///   calendar day.
+/// - Caps the preview at [maxItems] (default 5), unless there are more than
+///   [maxItems] active alerts (safety takes precedence over truncation).
+List<EmergencyAlert> filterBerandaTodayAlerts(
+  List<EmergencyAlert> alerts, {
+  DateTime? now,
+  int maxItems = 5,
+}) {
+  final ref = (now ?? DateTime.now()).toLocal();
+  final active = <EmergencyAlert>[];
+  final todayRest = <EmergencyAlert>[];
+  for (final a in alerts) {
+    if (a.status == 'active') {
+      active.add(a);
+      continue;
+    }
+    final ts = DateTime.tryParse(a.createdAt)?.toLocal();
+    if (ts != null &&
+        ts.year == ref.year &&
+        ts.month == ref.month &&
+        ts.day == ref.day) {
+      todayRest.add(a);
+    }
+  }
+  if (active.length >= maxItems) return active;
+  final remaining = maxItems - active.length;
+  return [...active, ...todayRest.take(remaining)];
+}
 
 class GuardianDashboardScreen extends StatefulWidget {
   final VoidCallback? onLoggedOut;
@@ -37,6 +72,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
     with WidgetsBindingObserver {
   int _tabIndex = 0;
   final _api = ApiService();
+  final Set<String> _pendingAddressKeys = <String>{};
 
   // Item 2: tab-select refresh hooks — the IndexedStack keeps the tabs alive,
   // so without these their data would go stale for the dashboard's lifetime.
@@ -270,10 +306,13 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
                       children: [
                         _buildBerandaTab(guardianProvider, selectedId),
                         ActivityScreen(
-                            key: _activityKey, heartWarriorId: selectedId),
+                          key: _activityKey,
+                          heartWarriorId: selectedId,
+                          savedLocations: _savedLocations,
+                        ),
                         NotificationScreen(
                           key: _inboxKey,
-                          onOpenBeranda: () => _selectTab(0),
+                          onOpenBeranda: _handleOpenBerandaFromNotification,
                         ),
                         ProfileScreen(
                           hwName: guardianProvider.selected?.fullName,
@@ -427,6 +466,8 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
           if (id == null) return;
           guardianProvider.selectHeartWarrior(id);
           context.read<EmergencyProvider>().fetchAlerts(heartWarriorId: id);
+          _loadLocation(id);
+          _loadToday(id);
         },
       ),
     );
@@ -786,45 +827,70 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
     final target = loc != null
         ? LatLng(loc.latitude, loc.longitude)
         : LatLng(saved.first.latitude, saved.first.longitude);
+    final hwName = _patientDisplayName(context.read<GuardianProvider>());
+    final resolvedAddress = loc?.address?.trim() ?? '';
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Lite map: full-bleed between header and coordinate text; tiles
-        // may fail (invalid key / offline) but the text below still
-        // renders, so the position is never lost.
+        // OpenStreetMap tile preview: full-bleed between header and text;
+        // tapping opens external Google Maps directions when HW location exists.
         SizedBox(
           height: 160,
           width: double.infinity,
-          child: GoogleMap(
-            key: ValueKey(_locForHwId),
-            initialCameraPosition: CameraPosition(target: target, zoom: 16),
-            markers: {
-              if (loc != null)
-                Marker(
-                    markerId: const MarkerId('hw'),
-                    position: target,
-                    infoWindow: InfoWindow(
-                        title: _patientDisplayName(
-                            context.read<GuardianProvider>()))),
-              // FR-24: category-coloured markers, built-in hues only.
-              for (final l in saved)
-                Marker(
-                    markerId: MarkerId('loc_${l.id}'),
-                    position: LatLng(l.latitude, l.longitude),
-                    icon: BitmapDescriptor.defaultMarkerWithHue(
-                        savedLocationHue(l.category)),
-                    infoWindow: InfoWindow(
-                        title: l.name,
-                        snippet: savedLocationLabel(l.category))),
-            },
-            liteModeEnabled: true,
-            zoomControlsEnabled: false,
-            myLocationButtonEnabled: false,
-            myLocationEnabled: false,
-            scrollGesturesEnabled: false,
-            rotateGesturesEnabled: false,
-            tiltGesturesEnabled: false,
-            zoomGesturesEnabled: false,
+          child: GestureDetector(
+            onTap: loc != null ? () => _openDirections(loc) : null,
+            child: Stack(
+              children: [
+                FlutterMap(
+                  key: ValueKey(
+                    'osm_${_locForHwId}_${target.latitude.toStringAsFixed(5)}_${target.longitude.toStringAsFixed(5)}',
+                  ),
+                  options: MapOptions(
+                    initialCenter: target,
+                    initialZoom: 16,
+                    interactionOptions: const InteractionOptions(
+                      flags: InteractiveFlag.none,
+                    ),
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate: osmTileUrlTemplate,
+                      userAgentPackageName: osmUserAgentPackageName,
+                    ),
+                    MarkerLayer(
+                      markers: [
+                        for (final l in saved)
+                          Marker(
+                            point: LatLng(l.latitude, l.longitude),
+                            width: 34,
+                            height: 34,
+                            child: buildOsmMarkerPin(
+                              color: savedLocationColor(l.category),
+                              icon: savedLocationIcon(l.category),
+                              tooltip:
+                                  '${l.name} (${savedLocationLabel(l.category)})',
+                              size: 32,
+                            ),
+                          ),
+                        if (loc != null)
+                          Marker(
+                            point: target,
+                            width: 42,
+                            height: 42,
+                            child: buildOsmMarkerPin(
+                              color: ValerionTheme.refTeal,
+                              icon: Icons.person_pin_circle_rounded,
+                              tooltip: hwName,
+                              size: 40,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+                buildOsmAttributionBadge(),
+              ],
+            ),
           ),
         ),
         Padding(
@@ -833,25 +899,15 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
             children: [
               Text(
                   loc != null
-                      ? (loc.address ??
-                          '${loc.latitude.toStringAsFixed(6)}, ${loc.longitude.toStringAsFixed(6)}')
+                      ? (resolvedAddress.isNotEmpty
+                          ? resolvedAddress
+                          : '${loc.latitude.toStringAsFixed(6)}, ${loc.longitude.toStringAsFixed(6)}')
                       : 'Lokasi HW belum tersedia',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w500,
                       color: ValerionTheme.darkText)),
-              // Coordinates stay visible even when an address resolved —
-              // reverse geocoding is best-effort (backend GeocodingService),
-              // never the only way to see where the HW actually is.
-              if (loc != null && loc.address != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                      '${loc.latitude.toStringAsFixed(6)}, ${loc.longitude.toStringAsFixed(6)}',
-                      style: const TextStyle(
-                          fontSize: 12, color: ValerionTheme.mutedText)),
-                ),
               if (loc != null)
                 Text('Diperbarui ${_relativeTime(loc.updatedAt)}',
                     style: const TextStyle(
@@ -1034,9 +1090,22 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
     if (mounted) _loadToday(heartWarriorId);
   }
 
+  void _ensureBerandaAddress(double lat, double lng) {
+    if (findNearbySavedLocation(lat, lng, _savedLocations) != null) return;
+    if (AddressResolver.instance.peek(lat, lng) != null) return;
+    final key = AddressResolver.cacheKey(lat, lng);
+    if (!_pendingAddressKeys.add(key)) return;
+    AddressResolver.instance.resolve(lat, lng).then((addr) {
+      _pendingAddressKeys.remove(key);
+      if (addr != null && mounted) {
+        setState(() {});
+      }
+    });
+  }
+
   Widget _buildActivityList(String heartWarriorId) {
     final emergency = context.watch<EmergencyProvider>();
-    final allAlerts = emergency.alerts;
+    final visibleAlerts = filterBerandaTodayAlerts(emergency.alerts);
 
     return Container(
       width: double.infinity,
@@ -1048,42 +1117,51 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 16, 20, 12),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
             child: Row(
               children: [
-                Icon(Icons.timeline, color: ValerionTheme.refTeal, size: 24),
-                SizedBox(width: 8),
-                Text('Aktivitas Hari Ini',
-                    style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: ValerionTheme.darkText)),
+                const Icon(Icons.timeline,
+                    color: ValerionTheme.refTeal, size: 24),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('Aktivitas Hari Ini',
+                      style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: ValerionTheme.darkText)),
+                ),
+                TextButton(
+                  onPressed: () => _selectTab(1),
+                  child: const Text('Lihat semua'),
+                ),
               ],
             ),
           ),
-          if (allAlerts.isEmpty)
+          if (visibleAlerts.isEmpty)
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 4, 20, 20),
-              child: Text('Belum ada aktivitas.',
+              child: Text('Belum ada aktivitas hari ini.',
                   style:
                       TextStyle(fontSize: 16, color: ValerionTheme.mutedText)),
             ),
-          ...allAlerts.map((a) {
+          ...visibleAlerts.map((a) {
             final isDanger = a.isRedAlert;
             final hasLoc = a.latitude != null && a.longitude != null;
-            final nearby = hasLoc
-                ? findNearbySavedLocation(
-                    a.latitude!, a.longitude!, _savedLocations)
-                : null;
+            if (hasLoc) {
+              _ensureBerandaAddress(a.latitude!, a.longitude!);
+            }
             final timeLabel = formatAlertTimestamp(a.createdAt);
-            final locHint = nearby != null
-                ? 'Dekat ${nearby.name}'
-                : hasLoc
-                    ? '${a.latitude!.toStringAsFixed(4)}, ${a.longitude!.toStringAsFixed(4)}'
-                    : null;
+            final locHint = resolveListLocationLabel(
+              latitude: a.latitude,
+              longitude: a.longitude,
+              savedLocations: _savedLocations,
+              resolvedAddress: hasLoc
+                  ? AddressResolver.instance.peek(a.latitude!, a.longitude!)
+                  : null,
+            );
 
-            return InkWell(
+            return TactileTap(
               onTap: () => showSosLocationDetailSheet(
                 context,
                 title: a.alertLabel,
@@ -1102,7 +1180,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
                         heartWarriorId: heartWarriorId)
                     : null,
               ),
-              child: Container(
+              child: Ink(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 decoration: BoxDecoration(
@@ -1111,7 +1189,7 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
                           color: ValerionTheme.border.withValues(alpha: 0.5))),
                   color: isDanger
                       ? ValerionTheme.coralRed.withValues(alpha: 0.05)
-                      : null,
+                      : ValerionTheme.white,
                 ),
                 child: Row(
                   children: [
@@ -1215,6 +1293,32 @@ class _GuardianDashboardScreenState extends State<GuardianDashboardScreen>
         GuardianNavBarItem(icon: Icons.person, label: 'Profil'),
       ],
     );
+  }
+
+  /// Phase C5: switches to the specific Heart Warrior referenced by a
+  /// notification before opening Beranda. If that HW is no longer linked,
+  /// warns the Guardian instead of displaying another patient's dashboard.
+  void _handleOpenBerandaFromNotification(String? hwId) {
+    final guardianProvider = context.read<GuardianProvider>();
+    if (hwId != null && hwId.isNotEmpty) {
+      final stillLinked = guardianProvider.heartWarriors
+          .any((h) => h.heartWarriorId == hwId);
+      if (!stillLinked) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Heart Warrior ini sudah tidak terhubung.'),
+          ),
+        );
+        return;
+      }
+      if (guardianProvider.selectedHeartWarriorId != hwId) {
+        guardianProvider.selectHeartWarrior(hwId);
+        context.read<EmergencyProvider>().fetchAlerts(heartWarriorId: hwId);
+        _loadLocation(hwId);
+        _loadToday(hwId);
+      }
+    }
+    _selectTab(0);
   }
 
   /// Item 2: switching tabs refreshes the stale-prone tabs. The IndexedStack

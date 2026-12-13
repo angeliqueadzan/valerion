@@ -97,6 +97,14 @@ object MedReminderScheduler {
     private const val POSTPONE_MS = 60_000L
     private const val HANDLED_RETENTION_MS = 48L * 3600L * 1000L
 
+    /** "LEWATI / NANTI" reminds again after this long, at most [MAX_SNOOZES] times. */
+    const val SNOOZE_MINUTES = 10
+    const val MAX_SNOOZES = 3
+    private const val SNOOZE_MS = SNOOZE_MINUTES * 60_000L
+    private const val KEY_SNOOZE = "med_snoozed_slots_json"
+    private const val SNOOZE_REQUEST_BASE = 50_000
+    const val EXTRA_SNOOZE_SLOT = "snooze_slot_epoch_sec"
+
     /** How late a due-but-undelivered alarm is still worth firing. */
     private const val MISSED_GRACE_MS = 120_000L
 
@@ -138,12 +146,125 @@ object MedReminderScheduler {
     }
 
     fun clear(context: Context) {
+        for (key in snoozes(context).keys().asSequence().toList()) cancelSnooze(context, key)
         sync(context, emptyList())
         FallGuardService.credentialPrefs(context).edit().remove(KEY_HANDLED).apply()
     }
 
     /** Boot / app update: the OS dropped every alarm, re-arm from storage. */
-    fun rearm(context: Context) = sync(context, load(context))
+    fun rearm(context: Context) {
+        sync(context, load(context))
+        val all = snoozes(context)
+        for (key in all.keys()) {
+            val o = all.getJSONObject(key)
+            val until = o.getLong("until")
+            if (until > 0) {
+                armSnooze(context, key, o.getString("id"), o.getString("time"),
+                    o.getLong("slot"), maxOf(until, System.currentTimeMillis()))
+            }
+        }
+    }
+
+    /** When to remind again after [used] earlier snoozes; null once used up. */
+    fun snoozeUntil(used: Int, now: Long): Long? =
+        if (used >= MAX_SNOOZES) null else now + SNOOZE_MS
+
+    /**
+     * "LEWATI / NANTI": remind the same slot again later. Returns false when
+     * the reminders are used up; the slot is then marked handled.
+     */
+    @Synchronized
+    fun snooze(context: Context, scheduleId: String, slotEpochSec: Long): Boolean {
+        val key = slotKey(scheduleId, slotEpochSec)
+        val used = snoozes(context).optJSONObject(key)?.optInt("used") ?: 0
+        val until = snoozeUntil(used, System.currentTimeMillis())
+        if (until == null) {
+            markHandled(context, scheduleId, slotEpochSec)
+            return false
+        }
+        val time = hhmm(slotEpochSec)
+        saveSnooze(context, key, JSONObject()
+            .put("id", scheduleId).put("time", time).put("slot", slotEpochSec)
+            .put("used", used + 1).put("until", until))
+        armSnooze(context, key, scheduleId, time, slotEpochSec, until)
+        context.getSystemService(NotificationManager::class.java)
+            .cancel(MedReminderReceiver.notificationIdFor(scheduleId, time))
+        return true
+    }
+
+    /** Slots waiting for their next reminder: the in-app pop-up stays away. */
+    fun snoozedKeys(context: Context, now: Long = System.currentTimeMillis()): List<String> {
+        val all = snoozes(context)
+        return all.keys().asSequence().filter { all.getJSONObject(it).getLong("until") > now }.toList()
+    }
+
+    /** The snooze alarm was delivered: keep the count, drop the pending time. */
+    @Synchronized
+    fun snoozeFired(context: Context, scheduleId: String, slotEpochSec: Long) {
+        val key = slotKey(scheduleId, slotEpochSec)
+        val o = snoozes(context).optJSONObject(key) ?: return
+        saveSnooze(context, key, o.put("until", 0L))
+    }
+
+    /** A fall countdown is on screen when a snooze fires: try again shortly. */
+    fun postponeSnooze(context: Context, scheduleId: String, time: String, slotEpochSec: Long) {
+        armSnooze(context, slotKey(scheduleId, slotEpochSec), scheduleId, time, slotEpochSec,
+            System.currentTimeMillis() + POSTPONE_MS)
+    }
+
+    private fun snoozes(context: Context): JSONObject = try {
+        JSONObject(FallGuardService.credentialPrefs(context).getString(KEY_SNOOZE, null) ?: "{}")
+    } catch (e: Exception) {
+        JSONObject()
+    }
+
+    /** Writes one entry (null removes it) and drops slots older than the retention. */
+    private fun saveSnooze(context: Context, key: String, entry: JSONObject?) {
+        val all = snoozes(context)
+        if (entry == null) all.remove(key) else all.put(key, entry)
+        val cutoff = (System.currentTimeMillis() - HANDLED_RETENTION_MS) / 1000
+        for (k in all.keys().asSequence().toList()) {
+            if (all.getJSONObject(k).optLong("slot") < cutoff) all.remove(k)
+        }
+        FallGuardService.credentialPrefs(context).edit().putString(KEY_SNOOZE, all.toString()).apply()
+    }
+
+    private fun snoozeIntent(context: Context, key: String, flags: Int, fill: Intent.() -> Unit = {}) =
+        PendingIntent.getBroadcast(
+            context, SNOOZE_REQUEST_BASE + (key.hashCode() and 0xFFFF),
+            Intent(context, MedReminderReceiver::class.java).apply { action = ACTION_FIRE; fill() },
+            flags or PendingIntent.FLAG_IMMUTABLE
+        )
+
+    private fun armSnooze(
+        context: Context,
+        key: String,
+        scheduleId: String,
+        time: String,
+        slotEpochSec: Long,
+        atMillis: Long,
+    ) {
+        val pi = snoozeIntent(context, key, PendingIntent.FLAG_UPDATE_CURRENT) {
+            putExtra(EXTRA_SCHEDULE_ID, scheduleId)
+            putExtra(EXTRA_TIME, time)
+            putExtra(EXTRA_SNOOZE_SLOT, slotEpochSec)
+        } ?: return
+        setAlarm(context, atMillis, pi)
+    }
+
+    private fun cancelSnooze(context: Context, key: String) {
+        snoozeIntent(context, key, PendingIntent.FLAG_NO_CREATE)?.let {
+            context.getSystemService(AlarmManager::class.java).cancel(it)
+            it.cancel()
+        }
+        saveSnooze(context, key, null)
+    }
+
+    private fun hhmm(slotEpochSec: Long): String = Instant.ofEpochSecond(slotEpochSec)
+        .atZone(ZoneId.systemDefault())
+        .toLocalTime()
+        .format(DateTimeFormatter.ofPattern("HH:mm"))
+
 
     fun load(context: Context): List<MedReminder> = try {
         val raw = FallGuardService.credentialPrefs(context).getString(KEY_LIST, null)
@@ -216,12 +337,10 @@ object MedReminderScheduler {
             nowMs = nowMs,
         )
         prefs.edit().putString(KEY_HANDLED, encodeHandledEntries(merged)).apply()
-        val hhmm = Instant.ofEpochSecond(slotEpochSec)
-            .atZone(ZoneId.systemDefault())
-            .toLocalTime()
-            .format(DateTimeFormatter.ofPattern("HH:mm"))
+        // An answered slot must not ring again.
+        cancelSnooze(context, slotKey(scheduleId, slotEpochSec))
         context.getSystemService(NotificationManager::class.java)
-            .cancel(MedReminderReceiver.notificationIdFor(scheduleId, hhmm))
+            .cancel(MedReminderReceiver.notificationIdFor(scheduleId, hhmm(slotEpochSec)))
     }
 
     fun isHandled(
@@ -283,6 +402,10 @@ object MedReminderScheduler {
             context, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        setAlarm(context, atMillis, pi)
+    }
+
+    private fun setAlarm(context: Context, atMillis: Long, pi: PendingIntent) {
         val alarms = context.getSystemService(AlarmManager::class.java)
         val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
         if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pi)
@@ -343,17 +466,29 @@ class MedReminderReceiver : BroadcastReceiver() {
         val time = intent.getStringExtra(MedReminderScheduler.EXTRA_TIME) ?: return
         val reminder = MedReminderScheduler.find(context, scheduleId) ?: return // deleted since
 
+        // A snoozed reminder carries the slot it belongs to (it may be past midnight).
+        val snoozedSlot = intent.getLongExtra(MedReminderScheduler.EXTRA_SNOOZE_SLOT, -1L)
         // Never cover a fall countdown / SOS: try again in a minute.
         if (FallGuardService.fallAlertActive) {
             android.util.Log.i("MedReminder", "postponed: fall alert active")
-            MedReminderScheduler.postpone(context, scheduleId, time)
+            if (snoozedSlot >= 0) {
+                MedReminderScheduler.postponeSnooze(context, scheduleId, time, snoozedSlot)
+            } else {
+                MedReminderScheduler.postpone(context, scheduleId, time)
+            }
             return
         }
-        val slotEpochSec = MedReminderScheduler.slotInstantEpochSec(time) ?: return
+        val slotEpochSec: Long
+        if (snoozedSlot >= 0) {
+            slotEpochSec = snoozedSlot
+            MedReminderScheduler.snoozeFired(context, scheduleId, slotEpochSec)
+        } else {
+            slotEpochSec = MedReminderScheduler.slotInstantEpochSec(time) ?: return
+            // Before rearmSlot: that overwrites the armed instant with tomorrow's.
+            MedReminderScheduler.markFired(context, scheduleId, time)
+            MedReminderScheduler.rearmSlot(context, scheduleId, time)
+        }
         val slotIso = Instant.ofEpochSecond(slotEpochSec).toString()
-        // Before rearmSlot: that overwrites the armed instant with tomorrow's.
-        MedReminderScheduler.markFired(context, scheduleId, time)
-        MedReminderScheduler.rearmSlot(context, scheduleId, time)
         if (MedReminderScheduler.isHandled(context, scheduleId, slotEpochSec)) {
             android.util.Log.i("MedReminder", "skipped already-handled slot=$time")
             return

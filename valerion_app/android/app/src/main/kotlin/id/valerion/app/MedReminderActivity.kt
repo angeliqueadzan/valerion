@@ -213,12 +213,22 @@ class MedReminderActivity : Activity() {
         }
     }
 
-    /** Same as the in-app LEWATI / NANTI: dismiss locally and prevent re-show for this slot. */
+    /** Same as the in-app LEWATI / NANTI: remind again later, nothing is recorded. */
     private fun onLater() {
         val current = queue.firstOrNull() ?: return
         if (inFlight) return
-        MedReminderScheduler.markHandled(this, current.scheduleId, current.slotEpochSec)
-        FallGuardService.notifyMedReminderHandled(current.scheduleId, current.slotEpochSec)
+        val again = MedReminderScheduler.snooze(this, current.scheduleId, current.slotEpochSec)
+        if (again) {
+            FallGuardService.notifyMedReminderSnoozed(current.scheduleId, current.slotEpochSec)
+        } else {
+            FallGuardService.notifyMedReminderHandled(current.scheduleId, current.slotEpochSec)
+        }
+        val message = if (again) {
+            "Diingatkan lagi ${MedReminderScheduler.SNOOZE_MINUTES} menit lagi."
+        } else {
+            "Tidak diingatkan lagi. Kalau sudah diminum, catat di Obat Saya."
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         resolve(current)
         render()
     }

@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+
 import '../../config/theme.dart';
 import '../../model/guardian_activity.dart';
+import '../../model/saved_location.dart';
+import '../../provider/emergency_provider.dart';
+import '../../service/address_resolver.dart';
 import '../../service/api_service.dart';
 import '../../widget/ios_widgets.dart';
 import '../../widget/neumorphic_widgets.dart';
@@ -11,7 +16,17 @@ import 'alert_location_sheet.dart';
 /// view, as opposed to the Beranda tab's today-only snapshot.
 class ActivityScreen extends StatefulWidget {
   final String heartWarriorId;
-  const ActivityScreen({super.key, required this.heartWarriorId});
+  final List<SavedLocation> savedLocations;
+  final ApiService? api;
+  final AddressResolver? addressResolver;
+
+  const ActivityScreen({
+    super.key,
+    required this.heartWarriorId,
+    this.savedLocations = const [],
+    this.api,
+    this.addressResolver,
+  });
 
   @override
   ActivityScreenState createState() => ActivityScreenState();
@@ -21,11 +36,15 @@ class ActivityScreen extends StatefulWidget {
 /// (item 2: the IndexedStack keeps tabs alive, so their data would otherwise
 /// go stale for the whole dashboard lifetime).
 class ActivityScreenState extends State<ActivityScreen> {
-  final _api = ApiService();
+  late final ApiService _api;
+  late final AddressResolver _resolver;
+  final Set<String> _pendingResolveKeys = <String>{};
+
   String _period = 'today';
   bool _loading = true;
   String? _error;
   List<ActivityItem> _items = [];
+  int _loadSeq = 0;
 
   static const _periods = [
     {'value': 'today', 'label': 'Hari Ini'},
@@ -36,6 +55,8 @@ class ActivityScreenState extends State<ActivityScreen> {
   @override
   void initState() {
     super.initState();
+    _api = widget.api ?? ApiService();
+    _resolver = widget.addressResolver ?? AddressResolver.instance;
     _load();
   }
 
@@ -53,15 +74,18 @@ class ActivityScreenState extends State<ActivityScreen> {
   Future<void> refresh() => _load();
 
   Future<void> _load() async {
+    final seq = ++_loadSeq;
+    final requestedHwId = widget.heartWarriorId;
+    final requestedPeriod = _period;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final resp = await _api.get(
-          '/guardian/activity-log?period=$_period&heart_warrior_id=${widget.heartWarriorId}');
+          '/guardian/activity-log?period=$requestedPeriod&heart_warrior_id=$requestedHwId');
       final list = resp['data'] as List? ?? [];
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _items = list
             .map((e) => ActivityItem.fromJson(e as Map<String, dynamic>))
@@ -69,13 +93,35 @@ class ActivityScreenState extends State<ActivityScreen> {
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = 'Gagal memuat aktivitas.';
         _loading = false;
       });
     }
   }
+
+  /// Lazily resolves reverse-geocoded street addresses only for visible rows
+  /// that have coordinates and no nearby saved location (Plan E4).
+  void _ensureAddress(double lat, double lng) {
+    if (findNearbySavedLocation(lat, lng, widget.savedLocations) != null) {
+      return;
+    }
+    if (_resolver.peek(lat, lng) != null) return;
+    final key = AddressResolver.cacheKey(lat, lng);
+    if (!_pendingResolveKeys.add(key)) return;
+    _resolver.resolve(lat, lng).then((addr) {
+      _pendingResolveKeys.remove(key);
+      if (addr != null && mounted) {
+        setState(() {});
+      }
+    });
+  }
+
+  bool _isTappable(ActivityItem item) =>
+      item.type == 'sos' ||
+      item.type == 'fall_detected' ||
+      item.type == 'yellow_alert';
 
   IconData _iconFor(ActivityItem item) {
     switch (item.type) {
@@ -114,6 +160,126 @@ class ActivityScreenState extends State<ActivityScreen> {
         ts.year == now.year && ts.month == now.month && ts.day == now.day;
     if (isToday) return DateFormat('HH:mm').format(ts);
     return DateFormat('d MMM, HH:mm', 'id_ID').format(ts);
+  }
+
+  void _openDetailSheet(ActivityItem item) {
+    final canAck = item.canAcknowledge;
+    showSosLocationDetailSheet(
+      context,
+      title: item.title,
+      status: item.status,
+      createdAtLabel: formatAlertTimestamp(item.timestamp.toIso8601String()),
+      isRedAlert: item.isDanger,
+      isYellowAlert: item.type == 'yellow_alert',
+      latitude: item.latitude,
+      longitude: item.longitude,
+      batteryLevel: item.batteryLevel ?? 0,
+      symptomReported: item.type == 'yellow_alert' ? item.detail : '',
+      savedLocations: widget.savedLocations,
+      addressResolver: _resolver,
+      onAcknowledge: canAck
+          ? () async {
+              await context.read<EmergencyProvider>().acknowledgeAlert(
+                    item.id,
+                    heartWarriorId: widget.heartWarriorId,
+                  );
+              if (mounted) await _load();
+            }
+          : null,
+    );
+  }
+
+  Widget _buildRowContent(ActivityItem item, Color color, bool tappable) {
+    String? locLabel;
+    if (item.hasLocation &&
+        (item.type == 'sos' ||
+            item.type == 'fall_detected' ||
+            item.type == 'yellow_alert')) {
+      _ensureAddress(item.latitude!, item.longitude!);
+      locLabel = resolveListLocationLabel(
+        latitude: item.latitude,
+        longitude: item.longitude,
+        savedLocations: widget.savedLocations,
+        resolvedAddress: _resolver.peek(item.latitude!, item.longitude!),
+      );
+    }
+
+    final primaryDetail = (item.type == 'sos' || item.type == 'fall_detected')
+        ? (locLabel ??
+            (item.detail.isNotEmpty ? item.detail : 'Lokasi tidak tersedia'))
+        : item.detail;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.15), shape: BoxShape.circle),
+          child: Icon(_iconFor(item), color: color, size: 24),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(item.title,
+                        style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: ValerionTheme.darkText)),
+                  ),
+                  Text(_formatTimestamp(item.timestamp),
+                      style: const TextStyle(
+                          fontSize: 13, color: ValerionTheme.mutedText)),
+                ],
+              ),
+              if (primaryDetail.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  primaryDetail,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 14, color: ValerionTheme.mutedText),
+                ),
+              ],
+              if (item.type == 'yellow_alert' && locLabel != null) ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    const Icon(Icons.place_outlined,
+                        size: 14, color: ValerionTheme.refTeal),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        locLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: ValerionTheme.refTeal,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (tappable)
+          const Padding(
+            padding: EdgeInsets.only(left: 4, top: 12),
+            child: Icon(Icons.chevron_right, color: ValerionTheme.mutedText),
+          ),
+      ],
+    );
   }
 
   @override
@@ -194,92 +360,32 @@ class ActivityScreenState extends State<ActivityScreen> {
                           itemBuilder: (context, i) {
                             final item = _items[i];
                             final color = _colorFor(item);
-                            final tappable = item.hasLocation ||
-                                item.type == 'sos' ||
-                                item.type == 'fall_detected';
-                            final card = Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: ValerionTheme.white,
-                                borderRadius: BorderRadius.circular(16),
-                                boxShadow: ValerionTheme.neumorphicShadow,
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    width: 48,
-                                    height: 48,
-                                    decoration: BoxDecoration(
-                                        color: color.withValues(alpha: 0.15),
-                                        shape: BoxShape.circle),
-                                    child: Icon(_iconFor(item),
-                                        color: color, size: 24),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(item.title,
-                                                  style: const TextStyle(
-                                                      fontSize: 16,
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      color: ValerionTheme
-                                                          .darkText)),
-                                            ),
-                                            Text(
-                                                _formatTimestamp(
-                                                    item.timestamp),
-                                                style: const TextStyle(
-                                                    fontSize: 13,
-                                                    color: ValerionTheme
-                                                        .mutedText)),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(item.detail,
-                                            style: const TextStyle(
-                                                fontSize: 14,
-                                                color:
-                                                    ValerionTheme.mutedText)),
-                                      ],
-                                    ),
-                                  ),
-                                  if (tappable)
-                                    const Padding(
-                                      padding: EdgeInsets.only(left: 4, top: 12),
-                                      child: Icon(Icons.chevron_right,
-                                          color: ValerionTheme.mutedText),
-                                    ),
-                                ],
-                              ),
+                            final tappable = _isTappable(item);
+                            final decoration = BoxDecoration(
+                              color: ValerionTheme.white,
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: ValerionTheme.neumorphicShadow,
                             );
+                            final content =
+                                _buildRowContent(item, color, tappable);
+
                             return Padding(
                               padding: const EdgeInsets.only(bottom: 12),
                               child: tappable
-                                  ? InkWell(
+                                  ? TactileTap(
                                       borderRadius: BorderRadius.circular(16),
-                                      onTap: () => showSosLocationDetailSheet(
-                                        context,
-                                        title: item.title,
-                                        status: '',
-                                        createdAtLabel: formatAlertTimestamp(
-                                            item.timestamp.toIso8601String()),
-                                        isRedAlert: item.isDanger,
-                                        isYellowAlert:
-                                            item.type == 'yellow_alert',
-                                        latitude: item.latitude,
-                                        longitude: item.longitude,
+                                      onTap: () => _openDetailSheet(item),
+                                      child: Ink(
+                                        padding: const EdgeInsets.all(16),
+                                        decoration: decoration,
+                                        child: content,
                                       ),
-                                      child: card,
                                     )
-                                  : card,
+                                  : Container(
+                                      padding: const EdgeInsets.all(16),
+                                      decoration: decoration,
+                                      child: content,
+                                    ),
                             );
                           },
                         ),

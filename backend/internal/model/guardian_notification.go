@@ -49,6 +49,8 @@ type MonitoringStoppedResult struct {
 
 type GuardianNotification struct {
 	ID        string     `json:"id"`
+	HWID      string     `json:"hw_id,omitempty"`
+	HWName    string     `json:"hw_name,omitempty"`
 	Type      string     `json:"type"`
 	Title     string     `json:"title"`
 	Detail    string     `json:"detail,omitempty"`
@@ -62,6 +64,7 @@ type GuardianNotification struct {
 type DerivedMissedDose struct {
 	ScheduleID     string    `json:"schedule_id"`
 	HeartWarriorID string    `json:"heart_warrior_id"`
+	HWName         string    `json:"hw_name,omitempty"`
 	MedicationName string    `json:"medication_name"`
 	SlotAt         time.Time `json:"slot_at"`
 }

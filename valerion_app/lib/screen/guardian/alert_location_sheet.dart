@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/saved_location_style.dart';
 import '../../config/theme.dart';
 import '../../model/saved_location.dart';
+import '../../service/address_resolver.dart';
 import '../../service/api_service.dart';
+
+export '../../service/address_resolver.dart' show findNearbySavedLocation;
 
 /// Formats an ISO-8601 server timestamp into readable local Indonesian text,
 /// falling back to [raw] when unparseable. Pure (needs no intl locale init).
@@ -20,24 +23,6 @@ String formatAlertTimestamp(String raw) {
   final hh = parsed.hour.toString().padLeft(2, '0');
   final mm = parsed.minute.toString().padLeft(2, '0');
   return '${parsed.day} ${months[parsed.month - 1]} ${parsed.year}, $hh:$mm';
-}
-
-/// Returns the closest [SavedLocation] within 150 m of ([lat], [lng]), or null.
-SavedLocation? findNearbySavedLocation(
-  double lat,
-  double lng,
-  List<SavedLocation> savedLocations,
-) {
-  SavedLocation? best;
-  var bestDist = 150.0;
-  for (final l in savedLocations) {
-    final d = Geolocator.distanceBetween(lat, lng, l.latitude, l.longitude);
-    if (d <= bestDist) {
-      bestDist = d;
-      best = l;
-    }
-  }
-  return best;
 }
 
 /// Opens a bottom sheet showing full alert details, recorded GPS map pin,
@@ -57,7 +42,10 @@ Future<void> showSosLocationDetailSheet(
   List<SavedLocation> savedLocations = const [],
   Future<void> Function()? onAcknowledge,
   ApiService? api,
+  AddressResolver? addressResolver,
 }) {
+  final resolver = addressResolver ??
+      (api != null ? AddressResolver(api: api) : AddressResolver.instance);
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -74,7 +62,7 @@ Future<void> showSosLocationDetailSheet(
       symptomReported: symptomReported,
       savedLocations: savedLocations,
       onAcknowledge: onAcknowledge,
-      api: api ?? ApiService(),
+      resolver: resolver,
     ),
   );
 }
@@ -91,7 +79,7 @@ class _AlertLocationSheet extends StatefulWidget {
   final String symptomReported;
   final List<SavedLocation> savedLocations;
   final Future<void> Function()? onAcknowledge;
-  final ApiService api;
+  final AddressResolver resolver;
 
   const _AlertLocationSheet({
     required this.title,
@@ -105,7 +93,7 @@ class _AlertLocationSheet extends StatefulWidget {
     required this.symptomReported,
     required this.savedLocations,
     required this.onAcknowledge,
-    required this.api,
+    required this.resolver,
   });
 
   @override
@@ -113,8 +101,6 @@ class _AlertLocationSheet extends StatefulWidget {
 }
 
 class _AlertLocationSheetState extends State<_AlertLocationSheet> {
-  static final Map<String, String> _addressCache = {};
-
   String? _address;
   bool _loadingAddress = false;
   bool _acknowledging = false;
@@ -130,28 +116,19 @@ class _AlertLocationSheetState extends State<_AlertLocationSheet> {
     final lng = widget.longitude;
     if (lat == null || lng == null) return;
 
-    final cacheKey = '${lat.toStringAsFixed(4)},${lng.toStringAsFixed(4)}';
-    final cached = _addressCache[cacheKey];
+    final cached = widget.resolver.peek(lat, lng);
     if (cached != null) {
-      setState(() => _address = cached.isEmpty ? null : cached);
+      setState(() => _address = cached);
       return;
     }
 
     setState(() => _loadingAddress = true);
-    try {
-      final resp = await widget.api
-          .get('/guardian/reverse-geocode?lat=$lat&lng=$lng');
-      final addr = (resp['address'] as String? ?? '').trim();
-      _addressCache[cacheKey] = addr;
-      if (!mounted) return;
-      setState(() {
-        _address = addr.isEmpty ? null : addr;
-        _loadingAddress = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loadingAddress = false);
-    }
+    final addr = await widget.resolver.resolve(lat, lng);
+    if (!mounted) return;
+    setState(() {
+      _address = addr;
+      _loadingAddress = false;
+    });
   }
 
   Future<void> _openMaps(double lat, double lng) async {
@@ -310,38 +287,57 @@ class _AlertLocationSheetState extends State<_AlertLocationSheet> {
               child: SizedBox(
                 height: 180,
                 width: double.infinity,
-                child: GoogleMap(
-                  initialCameraPosition:
-                      CameraPosition(target: LatLng(lat, lng), zoom: 16),
-                  markers: {
-                    Marker(
-                      markerId: const MarkerId('sos_point'),
-                      position: LatLng(lat, lng),
-                      infoWindow: InfoWindow(
-                        title: widget.title,
-                        snippet: widget.createdAtLabel,
-                      ),
-                    ),
-                    for (final l in widget.savedLocations)
-                      Marker(
-                        markerId: MarkerId('saved_${l.id}'),
-                        position: LatLng(l.latitude, l.longitude),
-                        icon: BitmapDescriptor.defaultMarkerWithHue(
-                            savedLocationHue(l.category)),
-                        infoWindow: InfoWindow(
-                          title: l.name,
-                          snippet: savedLocationLabel(l.category),
+                child: Stack(
+                  children: [
+                    FlutterMap(
+                      options: MapOptions(
+                        initialCenter: LatLng(lat, lng),
+                        initialZoom: 16,
+                        interactionOptions: const InteractionOptions(
+                          flags: InteractiveFlag.none,
                         ),
                       ),
-                  },
-                  liteModeEnabled: true,
-                  zoomControlsEnabled: false,
-                  myLocationButtonEnabled: false,
-                  myLocationEnabled: false,
-                  scrollGesturesEnabled: false,
-                  rotateGesturesEnabled: false,
-                  tiltGesturesEnabled: false,
-                  zoomGesturesEnabled: false,
+                      children: [
+                        TileLayer(
+                          urlTemplate: osmTileUrlTemplate,
+                          userAgentPackageName: osmUserAgentPackageName,
+                        ),
+                        MarkerLayer(
+                          markers: [
+                            for (final l in widget.savedLocations)
+                              Marker(
+                                point: LatLng(l.latitude, l.longitude),
+                                width: 34,
+                                height: 34,
+                                child: buildOsmMarkerPin(
+                                  color: savedLocationColor(l.category),
+                                  icon: savedLocationIcon(l.category),
+                                  tooltip:
+                                      '${l.name} (${savedLocationLabel(l.category)})',
+                                  size: 32,
+                                ),
+                              ),
+                            Marker(
+                              point: LatLng(lat, lng),
+                              width: 42,
+                              height: 42,
+                              child: buildOsmMarkerPin(
+                                color: accent,
+                                icon: widget.isRedAlert
+                                    ? Icons.warning_rounded
+                                    : widget.isYellowAlert
+                                        ? Icons.warning_amber_rounded
+                                        : Icons.place_rounded,
+                                tooltip: widget.title,
+                                size: 40,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    buildOsmAttributionBadge(),
+                  ],
                 ),
               ),
             ),

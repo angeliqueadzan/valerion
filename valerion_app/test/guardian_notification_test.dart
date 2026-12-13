@@ -81,5 +81,44 @@ void main() {
 
       expect(feed.unreadCount, 1);
     });
+
+    test('parses hw_id and hw_name on stored events and derived doses, tolerant when absent', () {
+      final feed = GuardianNotificationFeed.fromJson({
+        'data': [
+          {
+            'id': 'n1',
+            'hw_id': 'hw-1',
+            'hw_name': 'Ibu Siti',
+            'type': 'yellow_alert',
+            'title': 'Yellow Alert',
+            'detail': 'Pusing',
+            'created_at': '2026-12-13T08:00:00Z',
+          },
+          {
+            'id': 'n2',
+            'type': 'bantuan',
+            'title': 'Permintaan Bantuan',
+            'detail': 'Legacy row without hw fields',
+            'created_at': '2026-12-13T08:05:00Z',
+          },
+        ],
+        'derived': [
+          {
+            'schedule_id': 's1',
+            'heart_warrior_id': 'hw-2',
+            'hw_name': 'Pak Budi',
+            'medication_name': 'Bisoprolol',
+            'slot_at': '2026-12-13T01:00:00Z',
+          },
+        ],
+        'unread_count': 2,
+      });
+
+      expect(feed.data[0].hwId, 'hw-1');
+      expect(feed.data[0].hwName, 'Ibu Siti');
+      expect(feed.data[1].hwId, '');
+      expect(feed.data[1].hwName, '');
+      expect(feed.derived.single.hwName, 'Pak Budi');
+    });
   });
 }

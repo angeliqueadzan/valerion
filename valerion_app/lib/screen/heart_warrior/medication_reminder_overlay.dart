@@ -9,8 +9,8 @@ import '../../widget/ios_widgets.dart';
 ///
 /// Local-only trigger (no FCM — see docs/FCM_STATUS.md): the caller decides
 /// when to push this route. [onTaken] confirms the dose via the existing
-/// adherence endpoint; [onSnooze] only pops (dismiss lokal, nothing is
-/// recorded — the backend has no skip endpoint).
+/// adherence endpoint; [onSnooze] closes and asks for another reminder in 10
+/// minutes (at most 3); nothing is recorded — the backend has no skip endpoint.
 class MedicationReminderOverlay extends StatelessWidget {
   final MedicationSchedule schedule;
   final VoidCallback onTaken;

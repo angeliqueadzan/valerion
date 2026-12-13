@@ -24,7 +24,10 @@ dependencies:
 
   # Location & maps
   geolocator: ^11.0.0
-  google_maps_flutter: ^2.6.1
+  # OpenStreetMap tile renderer + coordinate types (replaces Google Maps SDK so
+  # embedded mini-maps work without a paid Google Cloud billing account).
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
   # Buka Google Maps eksternal (mode direction) dari dashboard Guardian.
   # Stdlib Flutter tidak bisa membuka app eksternal, jadi perlu launcher resmi.
   url_launcher: ^6.3.1

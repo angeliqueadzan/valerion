@@ -41,12 +41,14 @@ class MedicationReminderService {
   static final _firedController =
       StreamController<({String scheduleId, DateTime slotAt})>.broadcast();
   static final _handledController = StreamController<String>.broadcast();
+  static final _snoozedController = StreamController<String>.broadcast();
   static final Set<String> _handledCache = {};
   static bool _bridgeBound = false;
 
   static Stream<({String scheduleId, DateTime slotAt})> get onFired =>
       _firedController.stream;
   static Stream<String> get onHandled => _handledController.stream;
+  static Stream<String> get onSnoozed => _snoozedController.stream;
 
   /// Canonical slot identifier matching MedReminderScheduler.slotKey in Kotlin.
   static String slotKey(String scheduleId, DateTime slotAt) =>
@@ -69,6 +71,9 @@ class MedicationReminderService {
       final key = slotKeyFromEpochSec(scheduleId, slotEpochSec);
       _handledCache.add(key);
       _handledController.add(key);
+    };
+    FallGuardService.onMedReminderSnoozed = (scheduleId, slotEpochSec) {
+      _snoozedController.add(slotKeyFromEpochSec(scheduleId, slotEpochSec));
     };
     unawaited(refreshHandledKeys());
   }
@@ -121,6 +126,52 @@ class MedicationReminderService {
       });
     } catch (_) {
       // No native side (tests, non-Android).
+    }
+  }
+
+  /// Snoozing needs the native alarm owner, which only Android has. Tests on a
+  /// desktop host set this to reach their mocked channel.
+  @visibleForTesting
+  static bool? debugHasNativeAlarms;
+
+  static bool get _hasNativeAlarms {
+    if (debugHasNativeAlarms != null) return debugHasNativeAlarms!;
+    try {
+      return Platform.isAndroid;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// "LEWATI / NANTI": asks the native alarm owner to remind this slot again.
+  /// Returns false when no further reminder will come (used up, or no native
+  /// side); the slot is then marked handled so it does not reappear.
+  static Future<bool> snooze(String scheduleId, DateTime slotAt) async {
+    var again = false;
+    try {
+      if (_hasNativeAlarms) {
+        again = await _native.invokeMethod<bool>('snoozeMedReminder', {
+            'scheduleId': scheduleId,
+            'slotEpochSec': slotAt.toUtc().millisecondsSinceEpoch ~/ 1000,
+          }) ??
+          false;
+      }
+    } catch (_) {
+      // No native side (tests, non-Android).
+    }
+    if (!again) await markHandled(scheduleId, slotAt);
+    return again;
+  }
+
+  /// Slots waiting for their next reminder. Not cached: each entry expires.
+  static Future<Set<String>> snoozedKeys() async {
+    if (!_hasNativeAlarms) return const {};
+    try {
+      final keys =
+          await _native.invokeListMethod<String>('getSnoozedMedReminders');
+      return keys?.toSet() ?? const {};
+    } catch (_) {
+      return const {};
     }
   }
 

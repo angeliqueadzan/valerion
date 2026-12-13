@@ -310,3 +310,70 @@ func TestReportMonitoringStopped_IdempotentWithinWindow(t *testing.T) {
 		t.Fatalf("report after the window: res=%+v err=%v", third, err)
 	}
 }
+
+// Phase G: when the server runs in UTC and local time is 02:00 WIB (19:00 UTC
+// previous day), "today" must start at 00:00 WIB (17:00 UTC previous day), so
+// events between 00:00 and 07:00 WIB are never excluded.
+func TestPeriodSinceAt_WIBEarlyMorning(t *testing.T) {
+	// 2026-12-13 02:00 WIB == 2026-12-12 19:00 UTC
+	nowUTC := time.Date(2026, 12, 12, 19, 0, 0, 0, time.UTC)
+	got := periodSinceAt("today", nowUTC)
+	want := time.Date(2026, 12, 13, 0, 0, 0, 0, wibLocation)
+	if !got.Equal(want) {
+		t.Fatalf("periodSinceAt(today, 02:00 WIB in UTC) = %s, want %s", got, want)
+	}
+	// An event at 00:30 WIB (17:30 UTC) must be >= cutoff.
+	eventAt0030WIB := time.Date(2026, 12, 12, 17, 30, 0, 0, time.UTC)
+	if eventAt0030WIB.Before(got) {
+		t.Fatalf("event at 00:30 WIB (%s) fell before cutoff (%s)", eventAt0030WIB, got)
+	}
+}
+
+// Phase D, E, F: yellow_alert_logs returns latitude/longitude; emergency_alerts
+// returns status and battery_level without embedding raw coordinates in Detail.
+func TestGetActivityLog_YellowAlertLocationAndAlertMetadata(t *testing.T) {
+	pool := testPool(t)
+	skipUnlessHealthColumnsEncrypted(t, pool)
+	ctx := context.Background()
+
+	guardianID, _, hwID := seedGuardianAndHW(t, pool)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO yellow_alert_logs (heart_warrior_id, symptoms, trigger_source, latitude, longitude)
+		 VALUES ($1, 'Pusing dan lemas', 'button', -6.9730, 107.6303)`, hwID,
+	); err != nil {
+		t.Fatalf("seed yellow alert: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO emergency_alerts (heart_warrior_id, alert_type, alert_level, latitude, longitude, status, battery_level)
+		 VALUES ($1, 'fall_detected', 'red', -6.9731, 107.6304, 'active', 64)`, hwID,
+	); err != nil {
+		t.Fatalf("seed fall alert: %v", err)
+	}
+
+	items, err := NewGuardianActivityService(pool, testEncryptionKey).GetActivityLog(ctx, guardianID, hwID, "today")
+	if err != nil {
+		t.Fatalf("GetActivityLog: %v", err)
+	}
+
+	yellows := activityItemsOfType(items, "yellow_alert")
+	if len(yellows) != 1 {
+		t.Fatalf("yellow items = %d, want 1", len(yellows))
+	}
+	if yellows[0].Latitude == nil || yellows[0].Longitude == nil {
+		t.Fatalf("yellow alert missing lat/lng: %+v", yellows[0])
+	}
+
+	falls := activityItemsOfType(items, "fall_detected")
+	if len(falls) != 1 {
+		t.Fatalf("fall items = %d, want 1", len(falls))
+	}
+	if falls[0].Status != "active" {
+		t.Errorf("fall status = %q, want active", falls[0].Status)
+	}
+	if falls[0].BatteryLevel == nil || *falls[0].BatteryLevel != 64 {
+		t.Errorf("fall battery = %v, want 64", falls[0].BatteryLevel)
+	}
+	if strings.Contains(falls[0].Detail, "-6.97") {
+		t.Errorf("fall detail should not contain raw coordinates: %q", falls[0].Detail)
+	}
+}

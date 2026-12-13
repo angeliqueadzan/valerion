@@ -288,6 +288,20 @@ class FallGuardService : Service(), SensorEventListener {
             }
         }
 
+        /** Tells Flutter the native screen postponed a slot: close the in-app pop-up. */
+        internal fun notifyMedReminderSnoozed(scheduleId: String, slotEpochSec: Long) {
+            mainHandler.post {
+                val engine = flutterEngine ?: return@post
+                io.flutter.plugin.common.MethodChannel(
+                    engine.dartExecutor.binaryMessenger,
+                    "valerion/fall_guard"
+                ).invokeMethod(
+                    "medReminderSnoozed",
+                    mapOf("scheduleId" to scheduleId, "slotEpochSec" to slotEpochSec)
+                )
+            }
+        }
+
         /** Tells Flutter when native MedReminderActivity handled a slot. */
         internal fun notifyMedReminderHandled(scheduleId: String, slotEpochSec: Long) {
             mainHandler.post {

@@ -8,7 +8,7 @@ import '../../widget/ios_widgets.dart';
 import '../../widget/neumorphic_widgets.dart';
 
 class NotificationScreen extends StatefulWidget {
-  final VoidCallback? onOpenBeranda;
+  final void Function(String? hwId)? onOpenBeranda;
   const NotificationScreen({super.key, this.onOpenBeranda});
 
   @override
@@ -159,8 +159,13 @@ class NotificationScreenState extends State<NotificationScreen> {
         color == ValerionTheme.warningYellow ? const Color(0xFF92400E) : color;
     final guidance = _guidanceFor(n.type);
     final canOpenBeranda = widget.onOpenBeranda != null &&
-        const {'sos', 'yellow_alert', 'low_battery', 'monitoring_stopped'}
-            .contains(n.type);
+        const {
+          'sos',
+          'yellow_alert',
+          'bantuan',
+          'low_battery',
+          'monitoring_stopped',
+        }.contains(n.type);
 
     await showModalBottomSheet<void>(
       context: context,
@@ -222,6 +227,26 @@ class NotificationScreenState extends State<NotificationScreen> {
                 color: ValerionTheme.darkText,
               ),
             ),
+            if (n.hwName.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  const Icon(Icons.person_outline_rounded,
+                      size: 18, color: ValerionTheme.refTeal),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Pasien: ${n.hwName}',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: ValerionTheme.refTeal,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 6),
             Text(
               '${_formatFullTimestamp(n.createdAt)} (${_relativeTime(n.createdAt)})',
@@ -285,7 +310,7 @@ class NotificationScreenState extends State<NotificationScreen> {
                 child: ElevatedButton(
                   onPressed: () {
                     Navigator.of(ctx).pop();
-                    widget.onOpenBeranda!();
+                    widget.onOpenBeranda!(n.hwId.isEmpty ? null : n.hwId);
                   },
                   child: const Text('LIHAT DI BERANDA'),
                 ),
@@ -374,6 +399,26 @@ class NotificationScreenState extends State<NotificationScreen> {
                 color: ValerionTheme.darkText,
               ),
             ),
+            if (d.hwName.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  const Icon(Icons.person_outline_rounded,
+                      size: 18, color: ValerionTheme.refTeal),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Pasien: ${d.hwName}',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: ValerionTheme.refTeal,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 6),
             Text(
               'Jadwal: ${_formatFullTimestamp(d.slotAt)} (${_relativeTime(d.slotAt)})',
@@ -400,13 +445,34 @@ class NotificationScreenState extends State<NotificationScreen> {
               ),
             ),
             const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('TUTUP'),
+            if (widget.onOpenBeranda != null &&
+                d.heartWarriorId.isNotEmpty) ...[
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    widget.onOpenBeranda!(d.heartWarriorId);
+                  },
+                  child: const Text('LIHAT DI BERANDA'),
+                ),
               ),
-            ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('TUTUP'),
+                ),
+              ),
+            ] else
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('TUTUP'),
+                ),
+              ),
           ],
         ),
       ),
@@ -527,6 +593,10 @@ class NotificationScreenState extends State<NotificationScreen> {
                                 fontSize: 16,
                                 fontWeight: FontWeight.w600,
                                 color: ValerionTheme.darkText)),
+                        if (d.hwName.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          _PatientNamePill(name: d.hwName),
+                        ],
                         const SizedBox(height: 4),
                         Text(
                             'Jadwal ${DateFormat('HH:mm').format(d.slotAt)} · ${_relativeTime(d.slotAt)}',
@@ -614,6 +684,10 @@ class NotificationScreenState extends State<NotificationScreen> {
                           ),
                       ],
                     ),
+                    if (n.hwName.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      _PatientNamePill(name: n.hwName),
+                    ],
                     if (n.detail.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(n.detail,
@@ -636,6 +710,35 @@ class NotificationScreenState extends State<NotificationScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _PatientNamePill extends StatelessWidget {
+  final String name;
+  const _PatientNamePill({required this.name});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.person_outline_rounded,
+            size: 14, color: ValerionTheme.refTeal),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: ValerionTheme.refTeal,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

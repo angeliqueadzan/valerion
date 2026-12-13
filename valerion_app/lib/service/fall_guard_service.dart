@@ -122,6 +122,8 @@ class FallGuardService {
       onMedReminderFired;
   static void Function(String scheduleId, int slotEpochSec)?
       onMedReminderHandled;
+  static void Function(String scheduleId, int slotEpochSec)?
+      onMedReminderSnoozed;
 
   /// Wires the buttons of the native alert screen (FallAlertActivity) to
   /// the Dart countdown owner, plus native medication reminder events.
@@ -153,6 +155,14 @@ class FallGuardService {
           final sec = (args['slotEpochSec'] as num?)?.toInt();
           if (id.isNotEmpty && sec != null) {
             onMedReminderHandled?.call(id, sec);
+          }
+          return true;
+        case 'medReminderSnoozed':
+          final args = (call.arguments as Map?) ?? const {};
+          final id = args['scheduleId'] as String? ?? '';
+          final sec = (args['slotEpochSec'] as num?)?.toInt();
+          if (id.isNotEmpty && sec != null) {
+            onMedReminderSnoozed?.call(id, sec);
           }
           return true;
       }

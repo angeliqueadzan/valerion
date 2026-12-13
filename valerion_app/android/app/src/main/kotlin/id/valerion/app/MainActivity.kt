@@ -210,6 +210,25 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
                 }
+                "snoozeMedReminder" -> {
+                    val scheduleId = call.argument<String>("scheduleId")
+                    val slotEpochSec = (call.argument<Number>("slotEpochSec"))?.toLong()
+                    if (scheduleId.isNullOrEmpty() || slotEpochSec == null) {
+                        result.error("bad_args", "scheduleId and slotEpochSec are required", null)
+                    } else {
+                        MedReminderClient.runAsync {
+                            val again = MedReminderScheduler.snooze(applicationContext, scheduleId, slotEpochSec)
+                            runOnUiThread { result.success(again) }
+                        }
+                        MedReminderActivity.dismissSlotIfShowing(scheduleId, slotEpochSec)
+                    }
+                }
+                "getSnoozedMedReminders" -> {
+                    MedReminderClient.runAsync {
+                        val keys = MedReminderScheduler.snoozedKeys(applicationContext)
+                        runOnUiThread { result.success(keys) }
+                    }
+                }
                 "getHandledMedReminders" -> {
                     MedReminderClient.runAsync {
                         val keys = MedReminderScheduler.handledKeys(applicationContext)

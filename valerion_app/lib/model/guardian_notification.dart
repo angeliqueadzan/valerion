@@ -1,5 +1,7 @@
 class GuardianNotification {
   final String id;
+  final String hwId;
+  final String hwName;
   final String type;
   final String title;
   final String detail;
@@ -8,6 +10,8 @@ class GuardianNotification {
 
   GuardianNotification({
     required this.id,
+    this.hwId = '',
+    this.hwName = '',
     required this.type,
     required this.title,
     required this.detail,
@@ -17,7 +21,9 @@ class GuardianNotification {
 
   factory GuardianNotification.fromJson(Map<String, dynamic> json) {
     return GuardianNotification(
-      id: json['id'] ?? '',
+      id: (json['id'] as String? ?? '').trim(),
+      hwId: (json['hw_id'] as String? ?? '').trim(),
+      hwName: (json['hw_name'] as String? ?? '').trim(),
       type: json['type'] ?? '',
       title: json['title'] ?? '',
       detail: json['detail'] ?? '',
@@ -36,12 +42,14 @@ class GuardianNotification {
 class DerivedMissedDose {
   final String scheduleId;
   final String heartWarriorId;
+  final String hwName;
   final String medicationName;
   final DateTime slotAt;
 
   DerivedMissedDose({
     required this.scheduleId,
     required this.heartWarriorId,
+    this.hwName = '',
     required this.medicationName,
     required this.slotAt,
   });
@@ -50,6 +58,7 @@ class DerivedMissedDose {
     return DerivedMissedDose(
       scheduleId: json['schedule_id'] ?? '',
       heartWarriorId: json['heart_warrior_id'] ?? '',
+      hwName: (json['hw_name'] as String? ?? '').trim(),
       medicationName: json['medication_name'] ?? '',
       slotAt: DateTime.tryParse(json['slot_at'] ?? '')?.toLocal() ??
           DateTime.now(),

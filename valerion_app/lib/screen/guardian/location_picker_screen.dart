@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../../config/saved_location_style.dart';
 import '../../config/theme.dart';
 
 /// Tap-to-pick helper for the saved-location form (S-12, FR-24). Replaces
@@ -27,18 +30,39 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
         child: Column(
           children: [
             Expanded(
-              child: GoogleMap(
-                initialCameraPosition:
-                    CameraPosition(target: widget.initialTarget, zoom: 16),
-                markers: {
-                  if (picked != null)
-                    Marker(
-                      markerId: const MarkerId('picked'),
-                      position: picked,
+              child: Stack(
+                children: [
+                  FlutterMap(
+                    options: MapOptions(
+                      initialCenter: widget.initialTarget,
+                      initialZoom: 16,
+                      onTap: (_, position) =>
+                          setState(() => _picked = position),
                     ),
-                },
-                onTap: (position) => setState(() => _picked = position),
-                myLocationButtonEnabled: false,
+                    children: [
+                      TileLayer(
+                        urlTemplate: osmTileUrlTemplate,
+                        userAgentPackageName: osmUserAgentPackageName,
+                      ),
+                      if (picked != null)
+                        MarkerLayer(
+                          markers: [
+                            Marker(
+                              point: picked,
+                              width: 40,
+                              height: 40,
+                              child: buildOsmMarkerPin(
+                                color: ValerionTheme.coralRed,
+                                icon: Icons.place_rounded,
+                                size: 38,
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                  buildOsmAttributionBadge(),
+                ],
               ),
             ),
             Padding(
