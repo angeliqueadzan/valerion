@@ -222,23 +222,13 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Shield + heart logo from the mockup (icon composition, no
-                // asset file needed).
-                const SizedBox(
-                  width: 120,
-                  height: 120,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Icon(Icons.shield,
-                          size: 120, color: ValerionTheme.refNavy),
-                      Padding(
-                        padding: EdgeInsets.only(bottom: 12),
-                        child: Icon(Icons.favorite,
-                            size: 52, color: ValerionTheme.refCoral),
-                      ),
-                    ],
-                  ),
+                // Official Valerion shield + heart ECG logo.
+                Image.asset(
+                  'assets/images/logo.png',
+                  width: 132,
+                  height: 132,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'Logo Valerion',
                 ),
                 const SizedBox(height: 16),
                 const Text('Selamat Datang di\nValerion',
